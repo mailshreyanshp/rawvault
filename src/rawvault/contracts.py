@@ -10,6 +10,7 @@ from typing import Literal, Protocol
 import rawvault.config
 
 ResourceFormat = Literal["csv", "json", "jsonl", "xml", "zip", "gz"]
+EXPECTED_SIZE_DROP_TAG = "expected_size_drop"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -55,6 +56,7 @@ class PostCheckResult:
     accepted: bool = True
     tags: tuple[str, ...] = ()
     reason: str = ""
+    expect_size_drop: bool = False
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -66,6 +68,7 @@ class FeedStateSnapshot:
     last_modified: str | None = None
     last_upstream_version: str = ""
     last_sha256: str | None = None
+    last_size: int | None = None
     byte_history: tuple[int, ...] = ()
     retry_after: str | None = None
     consecutive_failures: int = 0

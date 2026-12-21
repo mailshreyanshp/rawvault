@@ -559,6 +559,7 @@ class ScopedHttpClient:
         headers: Mapping[str, str] | None = None,
         html_index: bool = False,
         method: str = "GET",
+        allow_created: bool = False,
     ) -> Iterator[httpx.Response]:
         """Open one response with conditional validators and bounded retries."""
         if method not in {"GET", "HEAD"}:
@@ -594,7 +595,7 @@ class ScopedHttpClient:
                 self._sleep(self._jitter(attempt))
                 continue
             status = response.status_code
-            if status in {200, 304}:
+            if status in {200, 304} or (allow_created and status == 201):
                 with contextlib.closing(response):
                     try:
                         yield response
@@ -642,7 +643,7 @@ class ScopedHttpClient:
         """Read bounded, explicitly authorized JSON metadata."""
         if not self._feed.api_authorized:
             raise NetworkError("Feed has no documented API authorization")
-        with self.open(url, headers=headers) as response:
+        with self.open(url, headers=headers, allow_created=True) as response:
             document = self._read(response, self._settings.max_metadata_bytes)
         if looks_like_html(document):
             raise NetworkError("JSON endpoint returned HTML", status=200)

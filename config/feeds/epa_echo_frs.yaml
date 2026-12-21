@@ -1,0 +1,20 @@
+feed_id: epa_echo_frs
+pattern: direct_file
+tier: heavy
+cadence: [weekly]
+discovery_url: https://echo.epa.gov/tools/data-downloads
+allowed_hosts: [echo.epa.gov]
+respect_robots: true
+min_bytes: 1048576
+max_bytes: 734003200
+freshness_hours: 192
+license: EPA federal publication, component rights require review
+license_review_required: true
+pii_classification: review_required
+caveats:
+  - ECHO and FRS incorporate records from federal and state data systems.
+  - Review redistribution rights and environmental data caveats before reuse.
+primary_keys: [REGISTRY_ID]
+options:
+  echo_exporter_max_bytes: 734003200
+  frs_facilities_max_bytes: 629145600

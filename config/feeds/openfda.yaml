@@ -1,0 +1,16 @@
+feed_id: openfda
+pattern: direct_file
+tier: lightweight
+cadence: [daily]
+discovery_url: https://api.fda.gov/download.json
+allowed_hosts: [api.fda.gov, download.open.fda.gov]
+api_authorized: The FDA publishes the public bulk download inventory and its partition links.
+freshness_hours: 168
+min_bytes: 64
+max_bytes: 536870912
+license: U.S. Government works public domain under 17 U.S.C. § 105, subject to FDA terms and third-party rights.
+caveats:
+  - Excludes drug/event by default. Review FDA data terms and product-specific redistribution constraints.
+  - The data may be revised and is not for clinical decisions.
+options:
+  datasets: [drug/ndc, drug/drugsfda, drug/enforcement, device/enforcement, drug/shortages]

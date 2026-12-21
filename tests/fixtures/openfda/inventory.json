@@ -1,0 +1,1 @@
+{"results":{"drug":{"shortages":{"export_date":"2025-01-01","partitions":[{"file":"https://download.open.fda.gov/drug/shortages/sample.json.zip"}]},"event":{"export_date":"2025-01-01","partitions":[{"file":"https://download.open.fda.gov/drug/event/sample.json.zip"}]}}}}

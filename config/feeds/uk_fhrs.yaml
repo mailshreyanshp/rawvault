@@ -1,0 +1,25 @@
+feed_id: uk_fhrs
+pattern: direct_file
+tier: lightweight
+enabled: true
+cadence: [daily]
+discovery_url: https://ratings.food.gov.uk/open-data
+allowed_hosts:
+  - ratings.food.gov.uk
+  - safhrsprodstorage.blob.core.windows.net
+respect_robots: true
+min_bytes: 32
+max_bytes: 536870912
+freshness_hours: 48
+license: Open Government Licence v3.0
+primary_keys: [FHRSID, LocalAuthorityBusinessID]
+pii_classification: business_addresses_with_possible_home_addresses
+caveats:
+  - "Latitude/Longitude: review FSA terms, attribution and any geocoding rights
+    before redistributing coordinates. Keep raw archives private."
+  - LocalAuthorityBusinessID is authority-scoped and can be recycled.
+  - The English-language file includes all listed authorities across UK schemes.
+options:
+  # An empty list selects the all-authorities English-language CSV.
+  # A list of publisher LocalAuthorityCode strings selects per-authority XML.
+  authority_codes: []

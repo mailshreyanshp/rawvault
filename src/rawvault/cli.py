@@ -159,9 +159,8 @@ def check_connections(
             row = {
                 "feed_id": declaration.feed_id,
                 "cadence": cadence,
-                "discovery_url": rawvault.net.canonical_url(
-                    declaration.discovery_url
-                ),
+                "discovery_url": outcome.discovery_url
+                or rawvault.net.canonical_url(declaration.discovery_url),
                 "http_status": outcome.http_status,
                 "hosts": outcome.hosts,
                 "discovered_resources": outcome.targets,

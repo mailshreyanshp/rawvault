@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<FHRSEstablishment>
+  <EstablishmentCollection>
+    <EstablishmentDetail>
+      <FHRSID>1</FHRSID>
+      <LocalAuthorityBusinessID>synthetic_1</LocalAuthorityBusinessID>
+    </EstablishmentDetail>
+  </EstablishmentCollection>
+</FHRSEstablishment>

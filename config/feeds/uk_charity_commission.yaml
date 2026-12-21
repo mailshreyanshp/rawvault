@@ -1,0 +1,19 @@
+feed_id: uk_charity_commission
+pattern: direct_file
+tier: lightweight
+cadence: [daily]
+discovery_url: https://register-of-charities.charitycommission.gov.uk/register/full-register-download
+allowed_hosts:
+  - register-of-charities.charitycommission.gov.uk
+  - ccewuksprdoneregsadata1.blob.core.windows.net
+respect_robots: true
+max_bytes: 314572800
+freshness_hours: 30
+license: UK Open Government Licence v3.0
+pii_classification: contains_public_register_personal_names
+caveats:
+  - Public register includes personal names and may include contact details.
+  - Retain in private storage and review the legal basis for any redistribution.
+primary_keys: [registered_charity_number, linked_charity_number]
+options:
+  tables: [charity]

@@ -39,6 +39,7 @@ class Outcome(pydantic.BaseModel):
     error: str | None = None
     http_status: int | None = None
     hosts: tuple[str, ...] = ()
+    discovery_url: str | None = None
     targets: int = 0
 
 
@@ -56,6 +57,7 @@ class Context:
         self.settings = settings
         self.config = config
         self.cadence = request.cadence
+        self.discovery_url: str | None = None
         self._state = {entry.resource_id: entry for entry in request.state}
         self._client = client
 
@@ -63,6 +65,7 @@ class Context:
         self, url: str, *, headers: Mapping[str, str] | None = None
     ) -> object:
         """Fetch bounded JSON from a configured public API."""
+        self.discovery_url = rawvault.net.canonical_url(url)
         return self._client.get_json(url, headers=headers)
 
     def get_text(
@@ -73,6 +76,7 @@ class Context:
         robots: bool = True,
     ) -> str:
         """Fetch bounded text with optional HTML robots enforcement."""
+        self.discovery_url = rawvault.net.canonical_url(url)
         return self._client.get_text(url, headers=headers, robots=robots)
 
     def join_url(self, base: str, url: str) -> str:
@@ -128,7 +132,7 @@ def _unchanged(
         url=rawvault.net.canonical_url(target.url),
         status="unchanged",
         sha256=previous.last_sha256,
-        size=previous.byte_history[-1] if previous.byte_history else None,
+        size=previous.last_size,
         etag=previous.last_etag,
         last_modified=previous.last_modified,
         upstream_version=target.upstream_version
@@ -197,7 +201,7 @@ def _download(
             )
             etag = response.headers.get("etag")
             modified = response.headers.get("last-modified")
-            source_url = rawvault.net.canonical_url(str(response.url))
+            source_url = rawvault.net.redact_url(str(response.url))
         if blob is None:
             if previous is None or previous.last_sha256 is None:
                 return _failure(target, previous, "unexpected 304 response")
@@ -211,6 +215,7 @@ def _download(
         if (
             previous
             and median is not None
+            and not post_check.expect_size_drop
             and len(previous.byte_history) >= ctx.settings.anomaly_min_samples
             and rawvault.validate.quarantine_anomaly(
                 destination,
@@ -226,6 +231,9 @@ def _download(
             return _failure(
                 target, previous, "byte-drop anomaly", quarantined=True
             )
+        tags = (*target.tags, *post_check.tags)
+        if post_check.expect_size_drop:
+            tags = (*tags, rawvault.contracts.EXPECTED_SIZE_DROP_TAG)
         return rawvault.ledger.Observation(
             resource_id=target.resource_id,
             url=rawvault.net.canonical_url(target.url),
@@ -236,7 +244,7 @@ def _download(
             etag=etag,
             last_modified=modified,
             upstream_version=target.upstream_version,
-            tags=(*target.tags, *post_check.tags),
+            tags=tags,
         )
     except rawvault.net.NetworkError as error:
         status = f" HTTP {error.status}" if error.status is not None else ""
@@ -272,13 +280,17 @@ def _process(
             targets = tuple(adapter.discover(context))
         except rawvault.net.NetworkError as error:
             return Outcome(
-                error=str(error), http_status=error.status, hosts=client.hops
+                error=str(error),
+                http_status=error.status,
+                hosts=client.hops,
+                discovery_url=context.discovery_url,
             )
         except (ValueError, KeyError, TypeError) as error:
             return Outcome(
                 error=f"Discovery failed ({type(error).__name__})",
                 http_status=client.last_status,
                 hosts=client.hops,
+                discovery_url=context.discovery_url,
             )
         if request.only_resource:
             targets = tuple(
@@ -292,6 +304,7 @@ def _process(
                 error="No matching resources discovered",
                 http_status=client.last_status,
                 hosts=client.hops,
+                discovery_url=context.discovery_url,
             )
         if len({target.resource_id for target in targets}) != len(targets):
             return Outcome(error="Discovery returned duplicate resource IDs")
@@ -299,6 +312,7 @@ def _process(
             return Outcome(
                 http_status=client.last_status,
                 hosts=client.hops,
+                discovery_url=context.discovery_url,
                 targets=len(targets),
             )
         observations = tuple(

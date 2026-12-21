@@ -1,0 +1,20 @@
+feed_id: sba_7a_504
+pattern: direct_file
+tier: lightweight
+cadence: [monthly]
+discovery_url: https://data.sba.gov/dataset/7a-504-foia
+allowed_hosts: [data.sba.gov]
+respect_robots: true
+api_authorized: Publisher's public catalog API, when available
+min_bytes: 1048576
+max_bytes: 629145600
+freshness_hours: 2880
+license: U.S. Government Works
+pii_classification: may_contain_public_borrower_information
+caveats:
+  - Published quarterly, usually one month after the quarter closes.
+  - Public loan records can contain names and addresses. Keep raw files private.
+options:
+  ckan_url: https://data.sba.gov/api/3/action/package_show?id=7a-504-foia
+  title_prefix: FOIA - 7(a) (FY2020-Present)
+  resource_id: 7a-fy2020-present

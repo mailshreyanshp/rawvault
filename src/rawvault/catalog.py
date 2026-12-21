@@ -35,7 +35,8 @@ _TABLES: tuple[tuple[str, str], ...] = (
         "feed_state",
         "feed_id TEXT NOT NULL, resource_id TEXT NOT NULL, last_etag TEXT,"
         "last_modified TEXT, last_upstream_version TEXT NOT NULL,"
-        "last_sha256 TEXT, median_bytes INTEGER, byte_history TEXT NOT NULL,"
+        "last_sha256 TEXT, last_size INTEGER, median_bytes INTEGER,"
+        "byte_history TEXT NOT NULL,"
         "PRIMARY KEY (feed_id, resource_id)",
     ),
     (
@@ -70,23 +71,33 @@ def _advance(
     current = old
     if item.status in {"archived", "unchanged"}:
         history = old.byte_history
-        if item.status == "archived" and item.size is not None:
-            history = (*history[-8:], item.size)
-        if item.status == "unchanged" and old.last_sha256 is None:
-            raise base.IntegrityError("unchanged resource has no archived base")
-        if item.status == "unchanged" and item.sha256 not in (
-            None,
-            old.last_sha256,
+        archiving = item.status == "archived"
+        if (
+            archiving
+            and item.size is not None
+            and contracts.EXPECTED_SIZE_DROP_TAG not in item.tags
         ):
-            raise base.IntegrityError("unchanged resource checksum conflicts")
+            history = (*history[-8:], item.size)
+        if not archiving and old.last_sha256 is None:
+            raise base.IntegrityError("unchanged resource has no archived base")
+        if not archiving and item.sha256 is not None:
+            if (item.sha256, item.size) != (old.last_sha256, old.last_size):
+                raise base.IntegrityError(
+                    "unchanged resource identity conflicts"
+                )
         current = dataclasses.replace(
             old,
-            last_etag=item.etag or old.last_etag,
-            last_modified=item.last_modified or old.last_modified,
+            last_etag=item.etag if archiving else item.etag or old.last_etag,
+            last_modified=(
+                item.last_modified
+                if archiving
+                else item.last_modified or old.last_modified
+            ),
             last_upstream_version=(
                 item.upstream_version or old.last_upstream_version
             ),
             last_sha256=item.sha256 or old.last_sha256,
+            last_size=item.size if archiving else old.last_size,
             byte_history=history,
         )
     if item.status != "deferred" or previous is None:
@@ -163,7 +174,7 @@ def _store_state(
     for (feed, resource), projection in sorted(projections.items()):
         state = projection.snapshot
         connection.execute(
-            "INSERT INTO feed_state VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO feed_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 feed,
                 resource,
@@ -171,6 +182,7 @@ def _store_state(
                 state.last_modified,
                 state.last_upstream_version,
                 state.last_sha256,
+                state.last_size,
                 state.median_bytes,
                 json.dumps(state.byte_history),
             ),
@@ -240,7 +252,7 @@ def _rebuild(root: pathlib.Path) -> dict[str, int]:
             for table, schema in _TABLES:
                 conn.execute(f"DROP TABLE IF EXISTS {table}")
                 conn.execute(f"CREATE TABLE {table} ({schema})")
-            conn.execute("INSERT INTO schema_migrations VALUES (1)")
+            conn.execute("INSERT INTO schema_migrations VALUES (1), (2)")
             for event, path in events:
                 _store_run(conn, event, base.hash_file(path)[0])
                 for ordinal, item in enumerate(event.observations):
@@ -293,7 +305,8 @@ def read_state(
         return {}
     query = (
         "SELECT s.resource_id, last_etag, last_modified, last_upstream_version,"
-        "last_sha256, byte_history, retry_after, consecutive_failures"
+        "last_sha256, last_size, byte_history, retry_after, "
+        "consecutive_failures"
         " FROM feed_state s JOIN frontier f USING (feed_id, resource_id)"
         " WHERE s.feed_id = ? ORDER BY s.resource_id"
     )
@@ -306,9 +319,10 @@ def read_state(
                 last_modified=row[2],
                 last_upstream_version=row[3],
                 last_sha256=row[4],
-                byte_history=tuple(cast(list[int], json.loads(row[5]))),
-                retry_after=row[6],
-                consecutive_failures=row[7],
+                last_size=row[5],
+                byte_history=tuple(cast(list[int], json.loads(row[6]))),
+                retry_after=row[7],
+                consecutive_failures=row[8],
             )
     return states
 

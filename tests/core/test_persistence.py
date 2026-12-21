@@ -15,11 +15,13 @@ import botocore.response
 import mypy_boto3_s3
 
 import rawvault.catalog as catalog
+import rawvault.contracts as contracts
 import rawvault.ledger as ledger
 import rawvault.storage.base as base
 import rawvault.storage.local as local
 import rawvault.storage.replication as replication
 import rawvault.storage.s3_compat as s3_compat
+import rawvault.worker as worker
 
 _START = "2026-12-01T00:00:00+00:00"
 _FINISH = "2026-12-01T00:00:10+00:00"
@@ -168,6 +170,33 @@ class PersistenceTest(unittest.TestCase):
         self.assertEqual(
             catalog.rebuild(self.root)["runs"], original["runs"] + 1
         )
+
+    def test_expected_size_drop_preserves_size_and_baseline(self) -> None:
+        """Replay a compact accepted sentinel and verify its own 304 size."""
+        self._append(self._event())
+        small = self.root / "sentinel"
+        small.write_bytes(b"a")
+        digest, size = base.hash_file(small)
+        item = ledger.Observation(
+            resource_id="fixture",
+            url="https://example.org/synthetic.csv",
+            status="archived",
+            sha256=digest,
+            size=size,
+            tags=(contracts.EXPECTED_SIZE_DROP_TAG,),
+        )
+        event = self._event("run-2").model_copy(
+            update={"observations": (item,)}
+        )
+        self._append(event)
+        catalog.rebuild(self.root)
+        state = catalog.read_state(self.root, "synthetic")["fixture"]
+        self.assertEqual(state.median_bytes, self.size)
+        self.assertEqual(state.last_size, size)
+        self.assertIsNone(state.last_etag)
+        target = contracts.FetchTarget(item.resource_id, item.url, "csv")
+        unchanged = worker._unchanged(target, state)
+        self.assertEqual((unchanged.sha256, unchanged.size), (digest, size))
 
     def test_mirror_receipt_follows_verified_copy(self) -> None:
         """Create a receipt only after verifying the mirror's object bytes."""
