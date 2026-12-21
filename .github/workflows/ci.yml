@@ -1,0 +1,39 @@
+name: CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.14.0"
+          python-version: "3.12"
+          enable-cache: false
+      - name: Install locked dependencies
+        run: uv sync --locked --extra dev --extra cloud
+      - name: Check source and feed declarations
+        run: |
+          uv run --locked --no-sync ruff check
+          uv run --locked --no-sync ruff format --check
+          uv run --locked --no-sync mypy src tests
+          uv run --locked --no-sync rawvault validate-feeds
+      - name: Run offline checks and operator command smoke tests
+        run: |
+          uv run --locked --no-sync pytest -q -m 'not live'
+          uv run --locked --no-sync rawvault doctor
+          uv run --locked --no-sync rawvault list-feeds
+          uv run --locked --no-sync rawvault status

@@ -1,0 +1,113 @@
+name: Compact catalog
+'on':
+  schedule:
+    - cron: '11 6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rawvault-compact-catalog
+  cancel-in-progress: false
+
+jobs:
+  compact:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.RAWVAULT_SCHEDULES_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: '0.14.0'
+          python-version: '3.12'
+          enable-cache: false
+      - run: uv sync --locked --extra cloud
+      - name: Rebuild and publish a private immutable snapshot
+        shell: bash
+        env:
+          VAULT_STORAGE_MODE: ${{ vars.VAULT_STORAGE_MODE }}
+          VAULT_CLOUD_BUCKET: ${{ vars.VAULT_CLOUD_BUCKET }}
+          VAULT_CLOUD_REGION: ${{ vars.VAULT_CLOUD_REGION || 'auto' }}
+          VAULT_CLOUD_ACCESS_KEY_ID: ${{ secrets.VAULT_CLOUD_ACCESS_KEY_ID }}
+          VAULT_CLOUD_SECRET_ACCESS_KEY: ${{ secrets.VAULT_CLOUD_SECRET_ACCESS_KEY }}
+          VAULT_CLOUD_ENDPOINT: ${{ secrets.VAULT_CLOUD_ENDPOINT }}
+        run: |
+          if [[ "$VAULT_STORAGE_MODE" != s3_compat ]]; then
+            echo "::error::Set VAULT_STORAGE_MODE=s3_compat before compaction."
+            exit 1
+          fi
+          for setting in VAULT_CLOUD_BUCKET VAULT_CLOUD_ENDPOINT \
+              VAULT_CLOUD_ACCESS_KEY_ID VAULT_CLOUD_SECRET_ACCESS_KEY; do
+            if [[ -z "${!setting}" ]]; then
+              echo "::error::Missing setting $setting."
+              exit 1
+            fi
+          done
+          uv run --no-sync rawvault rebuild-catalog
+          uv run --no-sync python - <<'PY'
+          """Publish derived catalog files and a verified completion record."""
+
+          import contextlib
+          import hashlib
+          import json
+          import pathlib
+          import sqlite3
+          import tempfile
+
+          import rawvault.config
+          import rawvault.storage.base
+          import rawvault.storage.s3_compat
+
+
+          def main() -> None:
+              """Publish one content-named snapshot without a mutable pointer."""
+              root = pathlib.Path.cwd()
+              vault = root / rawvault.config.load_settings(root).data_dir
+              catalog = vault / "catalog.db"
+              with contextlib.closing(sqlite3.connect(catalog)) as database:
+                  result = database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                  if result.fetchone()[0] != 0:
+                      raise SystemExit("Could not checkpoint the catalog")
+              paths = [
+                  catalog,
+                  vault / "state/feed_state.json",
+                  vault / "index/catalog_index.json",
+                  *sorted((vault / "manifests").glob("*.jsonl")),
+              ]
+              files = {
+                  path.relative_to(vault).as_posix():
+                      rawvault.storage.base.hash_file(path)
+                  for path in paths
+              }
+              manifest = json.dumps(
+                  {
+                      "files": {
+                          name: {"sha256": digest, "bytes": size}
+                          for name, (digest, size) in files.items()
+                      },
+                      "version": 1,
+                  },
+                  sort_keys=True,
+              ).encode("utf-8") + b"\n"
+              snapshot = hashlib.sha256(manifest).hexdigest()
+              prefix = f"derived/catalog/{snapshot}"
+              backend = rawvault.storage.s3_compat.from_env()
+              for name, (digest, size) in files.items():
+                  backend.put_object(f"{prefix}/{name}", vault / name, digest, size)
+              with tempfile.TemporaryDirectory(dir=vault / "staging") as scratch:
+                  receipt = pathlib.Path(scratch) / "_complete.json"
+                  receipt.write_bytes(manifest)
+                  backend.put_object(
+                      f"{prefix}/_complete.json", receipt, snapshot, len(manifest)
+                  )
+              print(f"Verified private catalog snapshot {prefix}/_complete.json")
+
+
+          if __name__ == "__main__":
+              main()
+          PY

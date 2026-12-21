@@ -1,0 +1,172 @@
+name: Ingest feed
+'on':
+  workflow_dispatch:
+    inputs:
+      feed:
+        description: Feed ID
+        required: true
+        type: string
+      cadence:
+        description: Feed schedule profile
+        default: daily
+        type: choice
+        options: [daily, weekly, monthly]
+      only_resource:
+        description: Optional resource ID or prefix
+        default: ''
+        type: string
+      max_bytes:
+        description: Optional per-resource byte ceiling (0 uses feed defaults)
+        default: 0
+        type: number
+      verify_full_hash:
+        description: Read and hash all committed remote blobs after this run
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      feed:
+        required: true
+        type: string
+      cadence:
+        default: daily
+        type: string
+      only_resource:
+        default: ''
+        type: string
+      max_bytes:
+        default: 0
+        type: number
+      verify_full_hash:
+        default: false
+        type: boolean
+    secrets:
+      VAULT_CLOUD_ACCESS_KEY_ID:
+        required: true
+      VAULT_CLOUD_SECRET_ACCESS_KEY:
+        required: true
+      VAULT_CLOUD_ENDPOINT:
+        required: true
+      VAULT_MIRROR_ACCESS_KEY_ID:
+        required: false
+      VAULT_MIRROR_SECRET_ACCESS_KEY:
+        required: false
+      VAULT_MIRROR_ENDPOINT:
+        required: false
+      DATA_GOV_SG_API_KEY:
+        required: false
+      HEALTHCHECKS_PING_URL:
+        required: false
+
+permissions: {}
+
+jobs:
+  ingest:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: rawvault-ingest-${{ inputs.feed }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: '0.14.0'
+          python-version: '3.12'
+          enable-cache: false
+      - name: Install locked dependencies
+        run: uv sync --locked --extra cloud
+      - name: Ingest and verify archive
+        env:
+          FEED: ${{ inputs.feed }}
+          CADENCE: ${{ inputs.cadence }}
+          ONLY_RESOURCE: ${{ inputs.only_resource }}
+          MAX_BYTES: ${{ inputs.max_bytes }}
+          VERIFY_FULL_HASH: ${{ inputs.verify_full_hash }}
+          VAULT_STORAGE_MODE: ${{ vars.VAULT_STORAGE_MODE }}
+          VAULT_CLOUD_BUCKET: ${{ vars.VAULT_CLOUD_BUCKET }}
+          VAULT_CLOUD_REGION: ${{ vars.VAULT_CLOUD_REGION || 'auto' }}
+          VAULT_CLOUD_ACCESS_KEY_ID: ${{ secrets.VAULT_CLOUD_ACCESS_KEY_ID }}
+          VAULT_CLOUD_SECRET_ACCESS_KEY: ${{ secrets.VAULT_CLOUD_SECRET_ACCESS_KEY }}
+          VAULT_CLOUD_ENDPOINT: ${{ secrets.VAULT_CLOUD_ENDPOINT }}
+          DATA_GOV_SG_API_KEY: ${{ secrets.DATA_GOV_SG_API_KEY }}
+          HEALTHCHECKS_PING_URL: ${{ secrets[format('HEALTHCHECKS_{0}_PING_URL', inputs.feed)] || secrets.HEALTHCHECKS_PING_URL }}
+        run: |
+          if [[ "$VAULT_STORAGE_MODE" != s3_compat ]]; then
+            echo "::error::Set VAULT_STORAGE_MODE=s3_compat before ingest."
+            exit 1
+          fi
+          for setting in VAULT_CLOUD_BUCKET VAULT_CLOUD_ENDPOINT \
+              VAULT_CLOUD_ACCESS_KEY_ID VAULT_CLOUD_SECRET_ACCESS_KEY; do
+            if [[ -z "${!setting}" ]]; then
+              echo "::error::Missing setting $setting."
+              exit 1
+            fi
+          done
+          if [[ ! "$FEED" =~ ^[a-z][a-z0-9_]{1,48}$ ||
+                ! "$MAX_BYTES" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid feed ID or byte ceiling."
+            exit 1
+          fi
+          uv run --no-sync rawvault list-feeds --format json --cadence "$CADENCE" \
+            | jq -e --arg feed "$FEED" 'any(.[]; .feed_id == $feed)' >/dev/null
+          args=(--feed "$FEED" --cadence "$CADENCE")
+          if [[ -n "$ONLY_RESOURCE" ]]; then
+            args+=(--only-resource "$ONLY_RESOURCE")
+          fi
+          if [[ "$MAX_BYTES" != 0 ]]; then
+            args+=(--max-bytes "$MAX_BYTES")
+          fi
+          event="$RUNNER_TEMP/rawvault-event.json"
+          status=0
+          uv run --no-sync rawvault run "${args[@]}" >"$event" || status=$?
+          if [[ -s "$event" ]]; then
+            jq -c '{feed_id, run_id, status, resources:(.observations | length),
+              archive_bytes:([.observations[] | select(.status == "archived")
+                | .size] | add // 0),
+              failures:([.observations[] | select(.status == "failed" or
+                .status == "quarantined")] | length)}' "$event"
+          fi
+          if [[ "$status" != 0 ]]; then
+            exit "$status"
+          fi
+          if [[ "$VERIFY_FULL_HASH" == true ]]; then
+            jq -e 'any(.observations[];
+              .status == "archived" or .status == "unchanged")' "$event" >/dev/null
+            uv run --no-sync rawvault verify-vault --full-hash
+          fi
+      - name: Copy verified objects to the optional cold mirror
+        if: vars.VAULT_MIRROR_BUCKET != ''
+        env:
+          VAULT_CLOUD_BUCKET: ${{ vars.VAULT_CLOUD_BUCKET }}
+          VAULT_CLOUD_REGION: ${{ vars.VAULT_CLOUD_REGION || 'auto' }}
+          VAULT_CLOUD_ACCESS_KEY_ID: ${{ secrets.VAULT_CLOUD_ACCESS_KEY_ID }}
+          VAULT_CLOUD_SECRET_ACCESS_KEY: ${{ secrets.VAULT_CLOUD_SECRET_ACCESS_KEY }}
+          VAULT_CLOUD_ENDPOINT: ${{ secrets.VAULT_CLOUD_ENDPOINT }}
+          VAULT_MIRROR_BUCKET: ${{ vars.VAULT_MIRROR_BUCKET }}
+          VAULT_MIRROR_REGION: ${{ vars.VAULT_MIRROR_REGION }}
+          VAULT_MIRROR_CONDITIONAL_PUT_VERIFIED: ${{ vars.VAULT_MIRROR_CONDITIONAL_PUT_VERIFIED }}
+          VAULT_MIRROR_ACCESS_KEY_ID: ${{ secrets.VAULT_MIRROR_ACCESS_KEY_ID }}
+          VAULT_MIRROR_SECRET_ACCESS_KEY: ${{ secrets.VAULT_MIRROR_SECRET_ACCESS_KEY }}
+          VAULT_MIRROR_ENDPOINT: ${{ secrets.VAULT_MIRROR_ENDPOINT }}
+        run: |
+          for setting in VAULT_MIRROR_REGION VAULT_MIRROR_ENDPOINT \
+              VAULT_MIRROR_ACCESS_KEY_ID VAULT_MIRROR_SECRET_ACCESS_KEY; do
+            if [[ -z "${!setting}" ]]; then
+              echo "::error::Missing setting $setting."
+              exit 1
+            fi
+          done
+          if [[ "$VAULT_MIRROR_CONDITIONAL_PUT_VERIFIED" != 1 ]]; then
+            echo "::error::Verify conditional writes before enabling the mirror."
+            exit 1
+          fi
+          uv run --no-sync rawvault sync-cloud --cold-mirror
