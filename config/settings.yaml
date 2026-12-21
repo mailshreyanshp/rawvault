@@ -1,0 +1,23 @@
+data_dir: data
+storage_mode: local
+concurrency: 1
+chunk_size: 1048576
+connect_timeout: 10.0
+read_timeout: 60.0
+worker_timeout: 1800.0
+min_free_bytes: 536870912
+max_metadata_bytes: 16777216
+min_bytes: 1
+max_bytes: 1073741824
+max_redirects: 5
+max_attempts: 4
+max_retry_after: 120.0
+rate_per_second: 1.0
+user_agent: rawvault/0.1 (public-record archival crawler)
+zip_member_cap: 10000
+zip_ratio_cap: 200.0
+max_expanded_bytes: 17179869184
+anomaly_min_ratio: 0.35
+anomaly_min_samples: 3
+staging_retention_hours: 24
+quarantine_retention_hours: 720

@@ -1,0 +1,14 @@
+feed_id: sample_feed
+pattern: direct_file
+tier: lightweight
+enabled: false
+cadence: [daily]
+discovery_url: https://example.org/sample.csv
+allowed_hosts: [example.org]
+respect_robots: true
+api_authorized: ""
+license: Review the publisher's license before enabling
+freshness_hours: 24
+pii_classification: review_required
+license_review_required: true
+options: {}

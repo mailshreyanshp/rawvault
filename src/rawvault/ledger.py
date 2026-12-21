@@ -1,0 +1,149 @@
+"""Immutable, integrity-checked archive events."""
+
+import datetime
+import hashlib
+import pathlib
+import re
+import tempfile
+from typing import Literal
+
+import pydantic
+
+import rawvault.storage.base as base
+import rawvault.storage.local as local
+
+type ObservationStatus = Literal[
+    "archived", "unchanged", "failed", "deferred", "quarantined"
+]
+type RunStatus = Literal["ok", "partial", "failed"]
+
+
+class Observation(pydantic.BaseModel):
+    """Result and resumable state for one logical upstream resource."""
+
+    model_config = pydantic.ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    resource_id: str = pydantic.Field(min_length=1, max_length=1024)
+    url: str
+    status: ObservationStatus
+    sha256: str | None = pydantic.Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    size: int | None = pydantic.Field(default=None, ge=0)
+    etag: str | None = None
+    last_modified: str | None = None
+    upstream_version: str = ""
+    retry_after: str | None = None
+    consecutive_failures: int = pydantic.Field(default=0, ge=0)
+    tags: tuple[str, ...] = ()
+    error: str | None = None
+    source_url: str | None = None
+    cursor: str | None = None
+
+    @pydantic.model_validator(mode="after")
+    def check_blob_identity(self) -> "Observation":
+        """Require both a checksum and byte count for archived content."""
+        if (self.sha256 is None) != (self.size is None):
+            raise ValueError("incomplete observation blob identity")
+        if self.status == "archived" and self.sha256 is None:
+            raise ValueError("archived observation requires a blob")
+        if self.retry_after is not None:
+            _utc(self.retry_after)
+        return self
+
+
+class RunEvent(pydantic.BaseModel):
+    """Append-only result of an isolated feed attempt."""
+
+    model_config = pydantic.ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    feed_id: str = pydantic.Field(pattern=r"^[a-z][a-z0-9_]{1,48}$")
+    run_id: str = pydantic.Field(pattern=r"^[a-zA-Z0-9-]{1,80}$")
+    started_at: str
+    finished_at: str
+    status: RunStatus
+    observations: tuple[Observation, ...] = ()
+    error: str | None = None
+    license: str = ""
+    freshness_sla_hours: int = pydantic.Field(default=24, ge=1)
+    caveats: tuple[str, ...] = ()
+    pii_classification: str = ""
+    license_review_required: bool = False
+
+    @pydantic.model_validator(mode="after")
+    def check_times(self) -> "RunEvent":
+        """Require timezone-aware times and a nonnegative duration."""
+        if _utc(self.finished_at) < _utc(self.started_at):
+            raise ValueError("run finish precedes its start")
+        return self
+
+
+class _Record(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    version: Literal[1] = 1
+    sha256: str
+    event: RunEvent
+
+
+def _utc(value: str) -> datetime.datetime:
+    converted = datetime.datetime.fromisoformat(value)
+    if converted.tzinfo is None:
+        raise ValueError("ledger timestamps require a timezone")
+    return converted.astimezone(datetime.UTC)
+
+
+def sort_key(event: RunEvent) -> tuple[datetime.datetime, str, str]:
+    """Return a finish-time ordering with a stable concurrent tie-breaker."""
+    return _utc(event.finished_at), event.feed_id, event.run_id
+
+
+def event_key(event: RunEvent) -> str:
+    """Compute the only valid publish path for an event."""
+    start = _utc(event.started_at)
+    prefix = f"ledger/year={start:%Y}/month={start:%m}/day={start:%d}"
+    return f"{prefix}/{event.feed_id}__{event.run_id}.json"
+
+
+def validate_key(key: str) -> None:
+    """Reject unsafe or foreign keys before reading archive events."""
+    pattern = (
+        r"ledger/year=[0-9]{4}/month=[0-9]{2}/day=[0-9]{2}/"
+        r"[a-z][a-z0-9_]{1,48}__[a-zA-Z0-9-]{1,80}\.json"
+    )
+    if re.fullmatch(pattern, key) is None:
+        raise base.IntegrityError("invalid ledger key")
+
+
+def _encode(event: RunEvent) -> bytes:
+    digest = hashlib.sha256(event.model_dump_json().encode()).hexdigest()
+    return (
+        _Record(sha256=digest, event=event).model_dump_json() + "\n"
+    ).encode()
+
+
+def read(path: pathlib.Path, key: str) -> RunEvent:
+    """Verify an event's canonical bytes and agreement with its key."""
+    validate_key(key)
+    raw = path.read_bytes()
+    try:
+        event = _Record.model_validate_json(raw).event
+    except pydantic.ValidationError:
+        raise base.IntegrityError(f"invalid ledger event {key}") from None
+    if raw != _encode(event) or event_key(event) != key:
+        raise base.IntegrityError(f"ledger integrity check failed for {key}")
+    return event
+
+
+def append(root: pathlib.Path, event: RunEvent) -> pathlib.Path:
+    """Publish an event once and accept byte-identical retries."""
+    key = event_key(event)
+    path = root / key
+    staging = root / "staging"
+    staging.mkdir(parents=True, exist_ok=True)
+    payload = _encode(event)
+    digest = hashlib.sha256(payload).hexdigest()
+    lock = staging / "locks" / f"{event.feed_id}__{event.run_id}.lock"
+    with tempfile.TemporaryDirectory(dir=staging) as directory:
+        candidate = pathlib.Path(directory) / "event.json"
+        candidate.write_bytes(payload)
+        local.publish_file(candidate, path, digest, len(payload), lock)
+    return path

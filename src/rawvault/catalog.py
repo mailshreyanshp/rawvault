@@ -1,0 +1,322 @@
+"""Deterministic SQLite and file projections of the immutable ledger."""
+
+import contextlib
+import dataclasses
+import json
+import pathlib
+import sqlite3
+from typing import cast
+
+import filelock
+
+import rawvault.contracts as contracts
+import rawvault.ledger as ledger
+import rawvault.storage.base as base
+import rawvault.storage.local as local
+
+_TABLES: tuple[tuple[str, str], ...] = (
+    ("schema_migrations", "version INTEGER PRIMARY KEY"),
+    ("applied_ledger_keys", "key TEXT PRIMARY KEY, sha256 TEXT NOT NULL"),
+    ("blobs", "sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL"),
+    (
+        "runs",
+        "feed_id TEXT NOT NULL, run_id TEXT NOT NULL, started_at TEXT NOT NULL,"
+        "finished_at TEXT NOT NULL, status TEXT NOT NULL, event_json TEXT NOT"
+        " NULL, PRIMARY KEY (feed_id, run_id)",
+    ),
+    (
+        "observations",
+        "feed_id TEXT NOT NULL, run_id TEXT NOT NULL, ordinal INTEGER NOT NULL,"
+        "resource_id TEXT NOT NULL, url TEXT NOT NULL, status TEXT NOT NULL,"
+        "sha256 TEXT, size INTEGER, observed_at TEXT NOT NULL, payload TEXT NOT"
+        " NULL, PRIMARY KEY (feed_id, run_id, ordinal)",
+    ),
+    (
+        "feed_state",
+        "feed_id TEXT NOT NULL, resource_id TEXT NOT NULL, last_etag TEXT,"
+        "last_modified TEXT, last_upstream_version TEXT NOT NULL,"
+        "last_sha256 TEXT, median_bytes INTEGER, byte_history TEXT NOT NULL,"
+        "PRIMARY KEY (feed_id, resource_id)",
+    ),
+    (
+        "frontier",
+        "feed_id TEXT NOT NULL, resource_id TEXT NOT NULL, url TEXT NOT NULL,"
+        "retry_after TEXT, consecutive_failures INTEGER NOT NULL, cursor TEXT,"
+        "PRIMARY KEY (feed_id, resource_id)",
+    ),
+)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Projection:
+    snapshot: contracts.FeedStateSnapshot
+    url: str
+    cursor: str | None
+
+
+def _json(value: object) -> bytes:
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return (text + "\n").encode("utf-8")
+
+
+def _advance(
+    item: ledger.Observation, previous: _Projection | None
+) -> _Projection:
+    old = (
+        previous.snapshot
+        if previous
+        else contracts.FeedStateSnapshot(resource_id=item.resource_id)
+    )
+    current = old
+    if item.status in {"archived", "unchanged"}:
+        history = old.byte_history
+        if item.status == "archived" and item.size is not None:
+            history = (*history[-8:], item.size)
+        if item.status == "unchanged" and old.last_sha256 is None:
+            raise base.IntegrityError("unchanged resource has no archived base")
+        if item.status == "unchanged" and item.sha256 not in (
+            None,
+            old.last_sha256,
+        ):
+            raise base.IntegrityError("unchanged resource checksum conflicts")
+        current = dataclasses.replace(
+            old,
+            last_etag=item.etag or old.last_etag,
+            last_modified=item.last_modified or old.last_modified,
+            last_upstream_version=(
+                item.upstream_version or old.last_upstream_version
+            ),
+            last_sha256=item.sha256 or old.last_sha256,
+            byte_history=history,
+        )
+    if item.status != "deferred" or previous is None:
+        current = dataclasses.replace(
+            current,
+            retry_after=item.retry_after,
+            consecutive_failures=item.consecutive_failures,
+        )
+    cursor = (
+        item.cursor if item.cursor else (previous.cursor if previous else None)
+    )
+    return _Projection(current, item.url, cursor)
+
+
+def _store_run(
+    connection: sqlite3.Connection,
+    event: ledger.RunEvent,
+    checksum: str,
+) -> None:
+    connection.execute(
+        "INSERT INTO applied_ledger_keys VALUES (?, ?)",
+        (ledger.event_key(event), checksum),
+    )
+    connection.execute(
+        "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            event.feed_id,
+            event.run_id,
+            event.started_at,
+            event.finished_at,
+            event.status,
+            event.model_dump_json(),
+        ),
+    )
+
+
+def _store_observation(
+    connection: sqlite3.Connection,
+    event: ledger.RunEvent,
+    ordinal: int,
+    item: ledger.Observation,
+    sizes: dict[str, int],
+) -> None:
+    if item.status == "archived" and item.sha256 and item.size is not None:
+        if item.sha256 not in sizes:
+            sizes[item.sha256] = item.size
+            connection.execute(
+                "INSERT INTO blobs VALUES (?, ?)", (item.sha256, item.size)
+            )
+        elif sizes[item.sha256] != item.size:
+            raise base.IntegrityError("blob byte counts disagree across runs")
+    connection.execute(
+        "INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            event.feed_id,
+            event.run_id,
+            ordinal,
+            item.resource_id,
+            item.url,
+            item.status,
+            item.sha256,
+            item.size,
+            event.finished_at,
+            item.model_dump_json(),
+        ),
+    )
+
+
+def _store_state(
+    connection: sqlite3.Connection,
+    projections: dict[tuple[str, str], _Projection],
+) -> dict[str, dict[str, object]]:
+    states: dict[str, dict[str, object]] = {}
+    for (feed, resource), projection in sorted(projections.items()):
+        state = projection.snapshot
+        connection.execute(
+            "INSERT INTO feed_state VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                feed,
+                resource,
+                state.last_etag,
+                state.last_modified,
+                state.last_upstream_version,
+                state.last_sha256,
+                state.median_bytes,
+                json.dumps(state.byte_history),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO frontier VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                feed,
+                resource,
+                projection.url,
+                state.retry_after,
+                state.consecutive_failures,
+                projection.cursor,
+            ),
+        )
+        states.setdefault(feed, {})[resource] = {
+            **dataclasses.asdict(state),
+            "median_bytes": state.median_bytes,
+            "url": projection.url,
+            "cursor": projection.cursor,
+        }
+    return states
+
+
+def _publish_projections(
+    root: pathlib.Path,
+    manifests: dict[str, list[bytes]],
+    provenance: dict[tuple[str, str], dict[str, object]],
+    states: dict[str, dict[str, object]],
+) -> None:
+    manifest_dir = root / "manifests"
+    for feed, records in sorted(manifests.items()):
+        local.write_atomic(manifest_dir / f"{feed}.jsonl", b"".join(records))
+    for stale in manifest_dir.glob("*.jsonl"):
+        if stale.stem not in manifests:
+            stale.unlink()
+    local.write_atomic(root / "state" / "feed_state.json", _json(states))
+    index = {"resources": [provenance[key] for key in sorted(provenance)]}
+    local.write_atomic(root / "index" / "catalog_index.json", _json(index))
+
+
+def rebuild(root: pathlib.Path) -> dict[str, int]:
+    """Replay events into the WAL catalog and refresh derived views."""
+    root.mkdir(parents=True, exist_ok=True)
+    lock = root / "staging" / "locks" / "catalog.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with filelock.FileLock(lock, timeout=60):
+        return _rebuild(root)
+
+
+def _rebuild(root: pathlib.Path) -> dict[str, int]:
+    events = [
+        (ledger.read(path, path.relative_to(root).as_posix()), path)
+        for path in sorted((root / "ledger").rglob("*.json"))
+    ]
+    events.sort(key=lambda pair: ledger.sort_key(pair[0]))
+    projections: dict[tuple[str, str], _Projection] = {}
+    provenance: dict[tuple[str, str], dict[str, object]] = {}
+    manifests: dict[str, list[bytes]] = {}
+    sizes: dict[str, int] = {}
+    count = 0
+    with contextlib.closing(sqlite3.connect(root / "catalog.db")) as conn:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = FULL")
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for table, schema in _TABLES:
+                conn.execute(f"DROP TABLE IF EXISTS {table}")
+                conn.execute(f"CREATE TABLE {table} ({schema})")
+            conn.execute("INSERT INTO schema_migrations VALUES (1)")
+            for event, path in events:
+                _store_run(conn, event, base.hash_file(path)[0])
+                for ordinal, item in enumerate(event.observations):
+                    _store_observation(conn, event, ordinal, item, sizes)
+                    key = event.feed_id, item.resource_id
+                    projections[key] = _advance(item, projections.get(key))
+                    _record_provenance(event, item, key, provenance, manifests)
+                    count += 1
+            states = _store_state(conn, projections)
+        _publish_projections(root, manifests, provenance, states)
+    return {
+        "blobs": len(sizes),
+        "runs": len(events),
+        "observations": count,
+        "feed_state": len(projections),
+        "frontier": len(projections),
+    }
+
+
+def _record_provenance(
+    event: ledger.RunEvent,
+    item: ledger.Observation,
+    key: tuple[str, str],
+    provenance: dict[tuple[str, str], dict[str, object]],
+    manifests: dict[str, list[bytes]],
+) -> None:
+    record = {
+        **item.model_dump(mode="json"),
+        "feed_id": event.feed_id,
+        "run_id": event.run_id,
+        "observed_at": event.finished_at,
+        "license": event.license,
+        "freshness_sla_hours": event.freshness_sla_hours,
+        "caveats": event.caveats,
+        "pii_classification": event.pii_classification,
+        "license_review_required": event.license_review_required,
+    }
+    manifests.setdefault(event.feed_id, []).append(_json(record))
+    if item.status == "archived":
+        provenance[key] = {**record, "archived_at": event.finished_at}
+    elif item.status == "unchanged" and key in provenance:
+        provenance[key]["observed_at"] = event.finished_at
+
+
+def read_state(
+    root: pathlib.Path, feed_id: str
+) -> dict[str, contracts.FeedStateSnapshot]:
+    """Read conditional validators, size history, and retry deadlines."""
+    if not (root / "catalog.db").exists():
+        return {}
+    query = (
+        "SELECT s.resource_id, last_etag, last_modified, last_upstream_version,"
+        "last_sha256, byte_history, retry_after, consecutive_failures"
+        " FROM feed_state s JOIN frontier f USING (feed_id, resource_id)"
+        " WHERE s.feed_id = ? ORDER BY s.resource_id"
+    )
+    states = {}
+    with contextlib.closing(sqlite3.connect(root / "catalog.db")) as conn:
+        for row in conn.execute(query, (feed_id,)):
+            states[row[0]] = contracts.FeedStateSnapshot(
+                resource_id=row[0],
+                last_etag=row[1],
+                last_modified=row[2],
+                last_upstream_version=row[3],
+                last_sha256=row[4],
+                byte_history=tuple(cast(list[int], json.loads(row[5]))),
+                retry_after=row[6],
+                consecutive_failures=row[7],
+            )
+    return states
+
+
+def blobs(root: pathlib.Path) -> tuple[tuple[str, int], ...]:
+    """List all expected archive blob identities in stable order."""
+    if not (root / "catalog.db").exists():
+        return ()
+    with contextlib.closing(sqlite3.connect(root / "catalog.db")) as conn:
+        rows = conn.execute("SELECT sha256, size FROM blobs ORDER BY sha256")
+        return tuple((row[0], row[1]) for row in rows)

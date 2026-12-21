@@ -1,0 +1,97 @@
+"""Exercise subprocess environment and worker failure containment."""
+
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+
+import filelock
+
+import rawvault.config
+import rawvault.runner
+import rawvault.worker
+
+
+def _feed() -> rawvault.config.FeedConfig:
+    return rawvault.config.FeedConfig(
+        feed_id="synthetic_fixture",
+        pattern="direct_file",
+        discovery_url="https://example.org/feed.csv",
+        allowed_hosts=("example.org",),
+        optional_env_vars=("CURRENT_FEED_KEY",),
+        license="Synthetic",
+    )
+
+
+class WorkerIsolationTest(unittest.TestCase):
+    """Verify least privilege and controller fault isolation."""
+
+    def test_child_environment(self) -> None:
+        """Observe which values a child inherits from the allowlist."""
+        original = {
+            "VAULT_CLOUD_SECRET_ACCESS_KEY": "fake",
+            "CLOUDFLARE_API_TOKEN": "fake",
+            "HEALTHCHECKS_PING_URL": "fake",
+            "GITHUB_TOKEN": "fake",
+            "SIBLING_FEED_KEY": "fake",
+            "CURRENT_FEED_KEY": "synthetic",
+            "PYTHONPATH": "fake",
+        }
+        command = "import json,os;print(json.dumps(dict(os.environ)))"
+        with tempfile.TemporaryDirectory() as directory:
+            stage = pathlib.Path(directory)
+            env = rawvault.runner.worker_environment(original, _feed(), stage)
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", command],
+                env=env,
+                check=True,
+                text=True,
+                capture_output=True,
+                timeout=20,
+            )
+            environment = json.loads(result.stdout)
+            self.assertEqual(environment["CURRENT_FEED_KEY"], "synthetic")
+            self.assertEqual(
+                environment["RAWVAULT_STAGING_DIR"], env["RAWVAULT_STAGING_DIR"]
+            )
+            for key in original.keys() - {"CURRENT_FEED_KEY"}:
+                self.assertNotIn(key, environment)
+
+    def test_timeout_and_crash_are_bounded(self) -> None:
+        """Return sanitized results for timeouts and subprocess crashes."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            settings = rawvault.config.Settings(worker_timeout=0.00001)
+            outcome = rawvault.runner._worker(
+                root, settings, _feed(), root, rawvault.worker.Request()
+            )
+            self.assertEqual(outcome.error, "worker exceeded wall-clock limit")
+            with unittest.mock.patch.object(
+                subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 77),
+            ):
+                crash = rawvault.runner._worker(
+                    root, settings, _feed(), root, rawvault.worker.Request()
+                )
+            self.assertEqual(crash.error, "worker exited 77")
+            self.assertEqual(crash.observations, ())
+
+    def test_per_feed_lock_fails_closed(self) -> None:
+        """Reject a concurrent run without creating source observations."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            feed = _feed()
+            with filelock.FileLock(root / f".{feed.feed_id}.lock"):
+                with self.assertRaises(filelock.Timeout):
+                    rawvault.runner.run(
+                        root,
+                        root,
+                        rawvault.config.Settings(min_free_bytes=0),
+                        feed,
+                        rawvault.worker.Request(),
+                    )
+            self.assertFalse((root / "ledger").exists())
