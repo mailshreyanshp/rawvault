@@ -2,6 +2,7 @@ feed_id: ca_edd_warn
 pattern: direct_file
 group: lightweight
 tags: [speculative, latent_value, warn]
+enabled: false
 discovery_url: https://edd.ca.gov/warn
 allowed_hosts: [edd.ca.gov]
 respect_robots: true
@@ -18,5 +19,6 @@ license_allowed_hosts: [edd.ca.gov]
 attribution_text: California Employment Development Department
 pii_classification: public_employer_notices_review_addresses_and_contacts
 caveats:
+  - Hosted robots requests can return HTTP 403. Keep collection on hold until the approved runner can verify robots and workbook access consistently.
   - Preserve the original running workbook. A fiscal-year reset may shrink it.
   - Review source attribution and any third-party rights before redistributing.

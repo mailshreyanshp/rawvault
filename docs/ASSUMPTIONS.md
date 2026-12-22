@@ -218,8 +218,15 @@ addresses and contact columns as potentially identifying, especially
 for small businesses. EDD's conditions discuss public records and
 separately protected material. [CA WARN index](https://edd.ca.gov/warn) · [EDD Conditions of Use](https://edd.ca.gov/en/about_edd/conditions_of_use)
 
-California is the sole scheduled state. The official Texas TWC page
-failed scoped hostname resolution. New York returned HTTP 200 with a
+California is configured but paused. The first hosted smoke archived
+the workbook successfully. The hosted license snapshot and subsequent
+endpoint audit received HTTP 403 while checking EDD robots.txt. The
+repeat ingest also stopped at robots verification.
+Resume only after a runner can consistently verify robots and publisher
+access. [First ingest](https://github.com/mailshreyanshp/rawvault/actions/runs/51035739590) · [Repeat ingest](https://github.com/mailshreyanshp/rawvault/actions/runs/51111038087) · [License snapshot](https://github.com/mailshreyanshp/rawvault/actions/runs/51035781824) · [Endpoint audit](https://github.com/mailshreyanshp/rawvault/actions/runs/51085013265)
+
+The official Texas TWC page failed scoped hostname resolution.
+New York returned HTTP 200 with a
 Tableau dashboard and PDF-notice route. Washington returned HTTP 200
 with its database embedded from fortress.wa.gov. Illinois returned
 HTTP 200 with embedded application reports. No eligible direct
