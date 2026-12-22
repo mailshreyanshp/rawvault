@@ -21,9 +21,15 @@
   Require a successful scoped robots and discovery check from any candidate
   dedicated runner before enabling ingestion. SBA DNS on the workstation was
   also unavailable. [FCC policy](https://data.fcc.gov/robots.txt) · [Hosted audit](https://github.com/mailshreyanshp/rawvault/actions/runs/50970282007)
-- Per-feed tier and cadence guide scheduling and operator planning. EPA
-  requires component-license review before unattended ingestion. Heavy weekly
-  FCC and Singapore runs need capacity and actual-duration observations.
+- The operator approved treating FCC's HTTP 401 or 403 from `robots.txt`
+  as an unavailable robots file. An explicit robots rule, `Retry-After`,
+  HTTP 429, upstream outage, or failed ZIP or index request still stops the
+  crawl. Both scoped FCC directory requests returned HTTP 403 after this
+  change. FCC stays audit-only. The configured header is the descriptive
+  `rawvault/0.1 (public-record archival crawler)`.
+  [FCC public access files](https://wireless.fcc.gov/uls/documentation/pa_intro24.pdf) · [Robots Exclusion Protocol](https://www.rfc-editor.org/rfc/rfc9309.html#section-2.3.1.3)
+- Per-feed tier and cadence guide scheduling and operator planning. Heavy
+  weekly EPA, FCC and Singapore runs need actual-duration observations.
 - Archive write-once follows local publication locks and provider conditional
   writes. Configure appropriate provider controls for separate credentials and
   administrators. Local clocks should be synchronized for event ordering.
@@ -51,8 +57,9 @@ as refreshed weekly. ECHO combines EPA records with state, tribal, local and
 regulated-party data. Its data-use page disclaims coverage and accuracy
 guarantees and warns about automated queries. FRS likewise links EPA and state
 systems. The generic EPA copyright disclaimer says individual works can
-carry different conditions. Confirm component rights, allowable reuse and
-acceptable polling of the bulk endpoints before removing the license flag.
+carry different conditions. The operator approved weekly private archiving
+from the two public bulk links. Review component-specific rights before
+redistribution. Scoped discovery returned HTTP 200 with both ZIP targets.
 [EPA downloads](https://echo.epa.gov/tools/data-downloads) · [ECHO data use](https://echo.epa.gov/resources/echo-data/about-the-data) · [FRS sources](https://www.epa.gov/frs/frs-data-sources) · [EPA disclaimers](https://www.epa.gov/web-policies-and-procedures/epa-disclaimers)
 
 ### Singapore change detection
@@ -64,9 +71,26 @@ verification. Daily checks compare child versions and locators. An unchanged
 collection uses just one metadata request. The adapter makes at most four
 poll requests per changed child. For all 27 children that is one collection
 request and 135 download-API requests, with 134 intervals of 14 seconds
-when keyless. The 60-minute worker limit covers 31m16s of pacing and allows
+at the public rate. The 60-minute worker limit covers 31m16s of pacing and allows
 headroom for request latency and downloads. Network retries can still consume
 that headroom. [ACRA collection](https://data.gov.sg/collections/2/view) · [Collection metadata](https://api-production.data.gov.sg/v2/public/api/collections/2/metadata?withDatasetMetadata=true) · [Download API](https://guide.data.gov.sg/developer-guide/dataset-apis/download-dataset)
+
+GitHub `SG_API_KEY` is optional. The feed uses the public request interval
+even with a key because the provider returned successful metadata and poll
+responses with a deliberately invalid key. On a structured authentication
+rejection, the worker removes the key and uses the documented anonymous API
+for the rest of the run. Rate-limit and access-block responses keep their
+ordinary failure and retry behavior. [Public API rates](https://guide.data.gov.sg/developer-guide/api-overview/api-rate-limits)
+
+### U.S. government API keys
+
+The current U.S. feeds archive official bulk objects. Their configured
+discovery and file endpoints use public access. `DATA_GOV_API` and
+`FCC_API_KEY` stay in GitHub and are unused by these routes. The
+api.data.gov key is documented for participating API routes. The FCC ULS
+catalog is a link asset with no rows and points to public ZIP directories.
+Those directories have no verified key contract.
+[api.data.gov developer manual](https://api.data.gov/docs/developer-manual/) · [FCC ULS catalog](https://opendata.fcc.gov/Wireless/FCC-Universal-Licensing-System-ULS-/x28i-i4z4/about_data)
 
 ## Operational expectations
 

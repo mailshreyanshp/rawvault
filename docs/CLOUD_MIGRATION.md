@@ -123,8 +123,11 @@ ledger after the mirror has the blobs.
 
 ## Optional check-ins and Singapore access
 
-A production data.gov.sg key can be stored with `gh secret set
-DATA_GOV_SG_API_KEY`. Store a full `https://hc-ping.com/...` check URL with
+A production data.gov.sg key can be stored with `gh secret set SG_API_KEY`.
+The legacy `DATA_GOV_SG_API_KEY` Actions secret is still accepted. Local runs
+read `DATA_GOV_SG_API_KEY` from the environment. Rotate the key before the
+publisher's expiry. The feed can run keyless. Store a full
+`https://hc-ping.com/...` check URL with
 `gh secret set HEALTHCHECKS_PING_URL`. Use a per-feed override such as
 `gh secret set HEALTHCHECKS_CA_GRANTS_OFFERED_PING_URL` for calendars and
 failure alerts specific to that feed. With the Hobbyist plan, keep the total

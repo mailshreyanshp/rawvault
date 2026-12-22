@@ -72,6 +72,12 @@ _CONTROLLED_HEADERS = frozenset(
     }
 )
 _VALIDATORS = ("If-None-Match", "If-Modified-Since")
+_KEY_REJECTION = re.compile(
+    r"\b(?:api[ _-]*key[ _-]+(?:is[ _-]+)?"
+    r"(?:invalid|expired|disabled|revoked|unauthorized)|"
+    r"(?:invalid|expired|disabled|revoked|unauthorized)[ _-]+api[ _-]*key)\b",
+    re.IGNORECASE,
+)
 _HTML_TAG = re.compile(
     rb"<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>]",
     re.IGNORECASE,
@@ -104,6 +110,10 @@ class NetworkError(ValueError):
         self.status = status
         self.retry_after = retry_after
         self.transient = transient
+
+
+class _ApiKeyRejectedError(NetworkError):
+    """Identify a structured API credential rejection."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -416,6 +426,7 @@ class ScopedHttpClient:
         self._sleep = sleep
         self._pace: dict[str, _HostPace] = {}
         self._robots: dict[str, str] = {}
+        self._keyless_only = False
         self.last_hops: tuple[str, ...] = ()
         self.last_status: int | None = None
 
@@ -600,6 +611,11 @@ class ScopedHttpClient:
                     self._robots[host] = document.decode("utf-8-sig", "replace")
                 elif response.status_code in {404, 410}:
                     self._robots[host] = ""
+                elif self._feed.allow_unavailable_robots and (
+                    response.status_code in {401, 403}
+                    and "Retry-After" not in response.headers
+                ):
+                    self._robots[host] = ""
                 else:
                     raise NetworkError(
                         "robots.txt could not be verified",
@@ -621,6 +637,7 @@ class ScopedHttpClient:
         html_index: bool = False,
         method: str = "GET",
         allow_created: bool = False,
+        detect_key_rejection: bool = False,
     ) -> Iterator[httpx.Response]:
         """Open one response with conditional validators and bounded retries."""
         if method not in {"GET", "HEAD"}:
@@ -673,6 +690,10 @@ class ScopedHttpClient:
                 retry_after = _retry_seconds(
                     response.headers.get("Retry-After")
                 )
+                if detect_key_rejection and self._key_rejected(response):
+                    raise _ApiKeyRejectedError(
+                        "API key rejected", status=status
+                    )
             if (
                 (status < 500 and status != 429)
                 or attempt + 1 >= self._settings.max_attempts
@@ -702,13 +723,67 @@ class ScopedHttpClient:
             result.extend(chunk)
         return bytes(result)
 
+    def _key_rejected(self, response: httpx.Response) -> bool:
+        media = response.headers.get("content-type", "").split(";", 1)[0]
+        if (
+            response.status_code not in {401, 403}
+            or "x-api-key" not in response.request.headers
+            or media.strip().lower() != "application/json"
+            or "Retry-After" in response.headers
+        ):
+            return False
+        try:
+            payload: object = json.loads(self._read(response, 4096))
+        except (httpx.HTTPError, ValueError, RecursionError):
+            return False
+        if not isinstance(payload, dict):
+            return False
+        if response.status_code == 401:
+            return True
+        for name in ("code", "name", "error", "errorMsg", "message"):
+            reason = payload.get(name)
+            if isinstance(reason, str) and _KEY_REJECTION.search(reason):
+                return True
+        return False
+
     def get_json(
         self, url: str, *, headers: Mapping[str, str] | None = None
     ) -> object:
         """Read bounded, explicitly authorized JSON metadata."""
         if not self._feed.api_authorized:
             raise NetworkError("Feed has no documented API authorization")
-        with self.open(url, headers=headers, allow_created=True) as response:
+        keyed = self._feed.allow_keyless_fallback and not self._keyless_only
+        if not self._keyless_only:
+            try:
+                return self._get_json(url, headers, detect_key_rejection=keyed)
+            except _ApiKeyRejectedError:
+                self._keyless_only = True
+                self._rate = (
+                    self._feed.rate_per_second or self._settings.rate_per_second
+                )
+                after = self._monotonic() + 1 / self._rate
+                for pace in self._pace.values():
+                    pace.available_at = max(pace.available_at, after)
+        public_headers = {
+            key: value
+            for key, value in (headers or {}).items()
+            if key.lower() != "x-api-key"
+        }
+        return self._get_json(url, public_headers)
+
+    def _get_json(
+        self,
+        url: str,
+        headers: Mapping[str, str] | None,
+        *,
+        detect_key_rejection: bool = False,
+    ) -> object:
+        with self.open(
+            url,
+            headers=headers,
+            allow_created=True,
+            detect_key_rejection=detect_key_rejection,
+        ) as response:
             document = self._read(response, self._settings.max_metadata_bytes)
         if looks_like_html(document):
             raise NetworkError("JSON endpoint returned HTML", status=200)

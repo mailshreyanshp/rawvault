@@ -104,6 +104,7 @@ class FeedConfig(pydantic.BaseModel):
     allowed_hosts: tuple[str, ...] = ()
     allowed_host_suffixes: tuple[str, ...] = ()
     respect_robots: bool = True
+    allow_unavailable_robots: bool = False
     api_authorized: str = ""
     min_bytes: PositiveInt | None = None
     max_bytes: PositiveInt | None = None
@@ -113,6 +114,7 @@ class FeedConfig(pydantic.BaseModel):
     rate_per_second: PositiveFloat | None = None
     rate_limit_env_var: str | None = None
     keyed_rate_per_second: PositiveFloat | None = None
+    allow_keyless_fallback: bool = False
     freshness_hours: PositiveInt = 24
     license: Annotated[str, pydantic.Field(min_length=1)]
     license_review_required: bool = False
@@ -188,6 +190,10 @@ class FeedConfig(pydantic.BaseModel):
             or self.keyed_rate_per_second is None
         ):
             raise ValueError("keyed rate requires a declared env name and rate")
+        if self.allow_keyless_fallback and not self.api_authorized.strip():
+            raise ValueError(
+                "keyless fallback requires a documented public API"
+            )
         if len(set(self.cadence)) != len(self.cadence):
             raise ValueError("schedule contains a duplicate cadence")
         object.__setattr__(self, "options", _freeze(self.options))

@@ -144,6 +144,86 @@ class NetworkTest(unittest.TestCase):
             )
         self.assertEqual(paths, ["/robots.txt", "/indexes/open"])
 
+    def test_unavailable_robots_exception_is_scoped(self) -> None:
+        """Use the same crawler identity and keep index denials in force."""
+        seen: list[tuple[str, str]] = []
+        self.feed = self.feed.model_copy(
+            update={"allow_unavailable_robots": True}
+        )
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            seen.append((request.url.path, request.headers["user-agent"]))
+            return httpx.Response(403)
+
+        with (
+            self._client(respond) as client,
+            self.assertRaisesRegex(rawvault.net.NetworkError, "HTTP 403"),
+        ):
+            client.get_text(self.feed.discovery_url)
+        ua = self.settings.user_agent
+        self.assertEqual(seen, [("/robots.txt", ua), ("/index", ua)])
+
+    def test_robots_exception_preserves_real_rules_and_backoff(self) -> None:
+        """Keep explicit disallows, throttles, and outages closed."""
+        self.feed = self.feed.model_copy(
+            update={"allow_unavailable_robots": True}
+        )
+        for status in (200, 429, 503):
+
+            def respond(request: httpx.Request) -> httpx.Response:
+                self.assertEqual(request.url.path, "/robots.txt")
+                return httpx.Response(status, text="User-agent: *\nDisallow: /")
+
+            with (
+                self.subTest(status=status),
+                self._client(respond) as client,
+                self.assertRaisesRegex(rawvault.net.NetworkError, "robots.txt"),
+            ):
+                client.get_text(self.feed.discovery_url)
+
+    def test_key_rejection_uses_public_pace_for_rest_of_worker(self) -> None:
+        """Remove a rejected key once and apply the public request interval."""
+        self.feed = self.feed.model_copy(
+            update={"allow_keyless_fallback": True, "rate_per_second": 1 / 14}
+        )
+        seen: list[tuple[float, bool]] = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            has_key = "x-api-key" in request.headers
+            seen.append((self.clock(), has_key))
+            if has_key:
+                return httpx.Response(403, json={"code": "API_KEY_DISABLED"})
+            return httpx.Response(200, json={"code": 0})
+
+        with self._client(respond) as client:
+            for _ in range(2):
+                result = client.get_json(
+                    self.feed.discovery_url, headers={"X-API-Key": "fixture"}
+                )
+                self.assertEqual(result, {"code": 0})
+        self.assertEqual(seen, [(0.0, True), (14.0, False), (28.0, False)])
+
+    def test_keyless_fallback_does_not_retry_access_blocks(self) -> None:
+        """Restrict anonymous retries to credential-specific API errors."""
+        self.feed = self.feed.model_copy(
+            update={"allow_keyless_fallback": True}
+        )
+        self.settings = self.settings.model_copy(update={"max_attempts": 1})
+        for status in (403, 429):
+
+            def respond(request: httpx.Request) -> httpx.Response:
+                self.assertIn("x-api-key", request.headers)
+                return httpx.Response(status, text="<html>Access denied</html>")
+
+            with (
+                self.subTest(status=status),
+                self._client(respond) as client,
+                self.assertRaisesRegex(rawvault.net.NetworkError, str(status)),
+            ):
+                client.get_json(
+                    self.feed.discovery_url, headers={"X-API-Key": "fixture"}
+                )
+
     def test_adaptive_retry_and_conditional_headers(self) -> None:
         """Combine server delay with jitter and retain HTTP validators."""
         attempts: list[tuple[float, httpx.Request]] = []

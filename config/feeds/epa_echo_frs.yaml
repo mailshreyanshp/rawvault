@@ -8,8 +8,8 @@ respect_robots: true
 min_bytes: 1048576
 max_bytes: 734003200
 freshness_hours: 192
-license: EPA federal publication, component rights require review
-license_review_required: true
+license: EPA federal publication with mixed-source component rights
+license_review_required: false
 pii_classification: review_required
 caveats:
   - ECHO and FRS incorporate records from federal and state data systems.

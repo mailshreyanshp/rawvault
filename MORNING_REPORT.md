@@ -4,6 +4,12 @@
 
 GitHub CI passed. GitHub-hosted discovery succeeded for seven feeds. FCC stopped at HTTP 403 while checking `robots.txt` on both cadences. A GitHub runner archived **6,695,926 bytes** from California Grants, read the R2 blob back and verified its full SHA-256. Catalog compaction rebuilt the remote ledger and published a private snapshot.
 
+**Feed access update.** The operator approved weekly private EPA archiving.
+FCC remains audit-only. After the approved unavailable-robots exception,
+the scoped workstation probe reached both FCC directory URLs and each
+returned HTTP 403. Singapore accepts the optional Actions secret `SG_API_KEY`
+and can use its public API at public pacing. See [assumptions](docs/ASSUMPTIONS.md).
+
 ## Deployment evidence
 
 | Check | Observed result | Evidence |
@@ -79,7 +85,7 @@ Optional Singapore key and Healthchecks. Use a production Singapore key. Keep th
 
 ```powershell
 $repo = 'mailshreyanshp/rawvault'
-gh secret set DATA_GOV_SG_API_KEY --repo $repo
+gh secret set SG_API_KEY --repo $repo
 gh secret set HEALTHCHECKS_PING_URL --repo $repo
 ```
 
@@ -103,7 +109,7 @@ gh variable set VAULT_MIRROR_BUCKET --repo $repo --body (Read-Host 'Private B2 b
 
 ## Before enabling unattended ingestion
 
-- Resolve FCC's robots access through the publisher or disable the feed for scheduling. Keep the EPA license-review flag while component rights remain unresolved. The repo variable `RAWVAULT_SCHEDULES_ENABLED` gates the daily, weekly and monthly ingest jobs.
+- Resolve FCC directory access through the publisher before enabling the feed. Review EPA component rights before redistribution. The repo variable `RAWVAULT_SCHEDULES_ENABLED` gates the daily, weekly and monthly ingest jobs.
 - Hosted discovery does not establish successful downloads for every partition. California is the verified R2 smoke path. SBA CKAN, the California fallback payload, FCC complete, heavy EPA archives and the remainder of the UK, FDA and Singapore bulk scope need their own production download evidence.
 - Review the source-specific license, PII, attribution and retained snapshot limits in the audit table and assumptions. Keep archive payloads and catalog projections private. Keep adapter code trusted and reviewed. Process isolation constrains environment and failures, while running under the operator's filesystem identity.
 - Use one active writer per feed across local and hosted runners. Review disk, runner and storage budgets for heavy feeds, provider cleanup of abandoned multipart uploads, and the B2 conditional-write requirement. [Full assumptions](docs/ASSUMPTIONS.md) · [Runbook](docs/RUNBOOK.md)

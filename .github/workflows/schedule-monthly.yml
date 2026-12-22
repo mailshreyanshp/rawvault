@@ -55,5 +55,6 @@ jobs:
       VAULT_MIRROR_ACCESS_KEY_ID: ${{ secrets.VAULT_MIRROR_ACCESS_KEY_ID }}
       VAULT_MIRROR_SECRET_ACCESS_KEY: ${{ secrets.VAULT_MIRROR_SECRET_ACCESS_KEY }}
       VAULT_MIRROR_ENDPOINT: ${{ secrets.VAULT_MIRROR_ENDPOINT }}
-      DATA_GOV_SG_API_KEY: ${{ secrets.DATA_GOV_SG_API_KEY }}
+      DATA_GOV_SG_API_KEY: ${{ matrix.feed_id == 'sg_acra_col2' && secrets.DATA_GOV_SG_API_KEY || '' }}
+      SG_API_KEY: ${{ matrix.feed_id == 'sg_acra_col2' && secrets.SG_API_KEY || '' }}
       HEALTHCHECKS_PING_URL: ${{ secrets[format('HEALTHCHECKS_{0}_PING_URL', matrix.feed_id)] || secrets.HEALTHCHECKS_PING_URL }}
