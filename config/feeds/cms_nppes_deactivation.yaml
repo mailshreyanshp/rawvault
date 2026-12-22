@@ -1,0 +1,26 @@
+feed_id: cms_nppes_deactivation
+pattern: direct_file
+group: lightweight
+tags: [speculative, latent_value]
+discovery_url: https://download.cms.gov/nppes/NPI_Files.html
+allowed_hosts: [download.cms.gov]
+respect_robots: true
+probe_head: true
+min_probe_interval_hours: 24
+max_probe_interval_hours: 72
+backstop_full_fetch_hours: 744
+change_warn_hours: 1080
+min_bytes: 1024
+max_bytes: 5000000
+license: U.S. Government works, CMS FOIA-disclosable NPPES data
+license_id: US-Gov-Public-Domain-17USC105
+license_urls:
+  - https://www.cms.gov/about-cms/web-policies-important-links/about-website/link-to-us
+  - https://www.cms.gov/medicare/regulations-guidance/administrative-simplification/data-dissemination
+license_allowed_hosts: [www.cms.gov]
+attribution_text: Centers for Medicare & Medicaid Services
+pii_classification: contains_public_professional_npi_records
+primary_keys: [NPI]
+caveats:
+  - Public provider identifiers and professional records require redistribution review.
+  - Capture the current monthly deactivation ZIP only. A complete NPPES baseline is out of scope.

@@ -2,6 +2,7 @@
 
 import dataclasses
 import html.parser
+import urllib.parse
 from typing import cast
 
 
@@ -47,6 +48,29 @@ def links(document: str) -> tuple[Link, ...]:
     parser.feed(document)
     parser.close()
     return tuple(parser.links)
+
+
+def publisher_links(document: str, base: str) -> tuple[Link, ...]:
+    """Resolve plain HTTPS links on the index's exact publisher hostname."""
+    origin = urllib.parse.urlsplit(base)
+    candidates = []
+    for link in links(document):
+        if "\\" in link.href or any(
+            char.isspace() or ord(char) < 32 for char in link.href
+        ):
+            continue
+        try:
+            url = urllib.parse.urlsplit(urllib.parse.urljoin(base, link.href))
+        except ValueError:
+            continue
+        if (
+            url.scheme == "https"
+            and url.netloc == origin.netloc
+            and not url.query
+            and not url.fragment
+        ):
+            candidates.append(Link(url.geturl(), link.text))
+    return tuple(candidates)
 
 
 def mapping(value: object) -> dict[str, object]:

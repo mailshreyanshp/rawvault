@@ -1,0 +1,22 @@
+feed_id: ca_edd_warn
+pattern: direct_file
+group: lightweight
+tags: [speculative, latent_value, warn]
+discovery_url: https://edd.ca.gov/warn
+allowed_hosts: [edd.ca.gov]
+respect_robots: true
+probe_head: true
+min_probe_interval_hours: 12
+max_probe_interval_hours: 36
+backstop_full_fetch_hours: 168
+change_warn_hours: 336
+min_bytes: 256
+max_bytes: 524288
+license: California EDD public WARN report, subject to Conditions of Use
+license_urls: [https://edd.ca.gov/en/about_edd/conditions_of_use]
+license_allowed_hosts: [edd.ca.gov]
+attribution_text: California Employment Development Department
+pii_classification: public_employer_notices_review_addresses_and_contacts
+caveats:
+  - Preserve the original running workbook. A fiscal-year reset may shrink it.
+  - Review source attribution and any third-party rights before redistributing.

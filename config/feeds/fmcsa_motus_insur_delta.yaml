@@ -1,0 +1,29 @@
+feed_id: fmcsa_motus_insur_delta
+pattern: direct_file
+group: lightweight
+tags: [speculative, latent_value]
+enabled: true
+discovery_url: https://data.transportation.gov/api/views/ar36-s8qt
+allowed_hosts: [data.transportation.gov]
+respect_robots: true
+api_authorized: Publisher exposes this dataset via public Socrata metadata and CSV export.
+min_probe_interval_hours: 6
+max_probe_interval_hours: 12
+backstop_full_fetch_hours: null
+change_warn_hours: 96
+min_bytes: 16
+max_bytes: 524288
+license: CC0 1.0 (DOT dataset Rights metadata)
+license_id: CC0-1.0
+license_urls:
+  - https://data.transportation.gov/d/ar36-s8qt
+  - https://creativecommons.org/publicdomain/zero/1.0/
+license_allowed_hosts: [data.transportation.gov, creativecommons.org]
+license_review_required: false
+attribution_text: Federal Motor Carrier Safety Administration
+pii_classification: public_insurance_policy_identifiers_and_insurer_names
+primary_keys: []
+caveats:
+  - Preserve blank fields verbatim. Infer cancellation only with publisher-documented semantics.
+options:
+  export_url: https://data.transportation.gov/api/v3/views/ar36-s8qt/export.csv

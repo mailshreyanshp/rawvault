@@ -5,7 +5,7 @@ name: Snapshot licenses
   workflow_dispatch:
     inputs:
       feed:
-        description: Optional feed ID
+        description: Optional feed IDs, separated by spaces
         type: string
       dry_run:
         description: Probe without writing to R2 or stamping
@@ -67,9 +67,19 @@ jobs:
         run: |
           set -euo pipefail
           options=(--require-cloud)
-          [[ -z "$INPUT_FEED" ]] || options+=(--feed "$INPUT_FEED")
+          feeds=()
+          if [[ -n "$INPUT_FEED" ]]; then
+            if [[ ! "$INPUT_FEED" =~ ^[a-z0-9_]+([[:blank:]]+[a-z0-9_]+)*$ ]]; then
+              echo "::error::Invalid feed IDs."
+              exit 1
+            fi
+            read -r -a feeds <<< "$INPUT_FEED"
+            for feed in "${feeds[@]}"; do
+              options+=(--feed "$feed")
+            done
+          fi
           [[ "$INPUT_DRY_RUN" != true ]] || options+=(--dry-run)
-          if [[ "$INPUT_REPEAT" == true && -z "$INPUT_FEED" ]]; then
+          if [[ "$INPUT_REPEAT" == true && "${#feeds[@]}" != 1 ]]; then
             echo "::error::Repeat requires a single feed."
             exit 1
           fi

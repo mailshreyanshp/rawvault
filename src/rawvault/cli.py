@@ -560,7 +560,7 @@ def export_scd2_spec(ctx: typer.Context) -> None:
 @app.command("snapshot-licenses")
 def snapshot_licenses(
     ctx: typer.Context,
-    feed: Annotated[str | None, typer.Option()] = None,
+    feed: Annotated[list[str] | None, typer.Option()] = None,
     dry_run: Annotated[bool, typer.Option()] = False,
     require_cloud: Annotated[bool, typer.Option()] = False,
     no_anchor: Annotated[bool, typer.Option()] = False,
@@ -571,9 +571,13 @@ def snapshot_licenses(
         vault, settings, require_cloud=require_cloud
     )
     feeds = rawvault.config.load_feeds(root)
-    if feed is not None and feed not in feeds:
+    if feed and any(name not in feeds for name in feed):
         raise ValueError("Unknown feed identifier")
-    selected = tuple(feeds.values()) if feed is None else (feeds[feed],)
+    selected = (
+        tuple(feeds[name] for name in dict.fromkeys(feed))
+        if feed
+        else tuple(feeds.values())
+    )
     if not dry_run:
         rawvault.alerts.ping("licenses", "start")
     ok = False

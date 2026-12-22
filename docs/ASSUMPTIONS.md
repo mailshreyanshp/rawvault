@@ -144,3 +144,112 @@ Those directories have no verified key contract.
 - A configured Healthchecks endpoint is optional and a failed check-in
   does not affect archive integrity. The repository variable gates unattended
   ingest until production credentials and access have been verified.
+## Lightweight public-record additions
+
+### Texas credit-law delinquency
+
+Texas Socrata lists 284 rows and 20 published columns for asset
+ix8u-msb9, with rowsUpdatedAt 2026-12-22 06:50:04 UTC. Its changelog reads
+“No changes have been archived yet” and its license panel reads
+“The license for this dataset is unspecified”. The public CSV endpoint
+returned HTTP 200 to the scoped HEAD request. Its HEAD response gave
+Content-Length 0, which does not measure the streamed export. The
+legacy CSV HEAD returned HTTP 410. TABC says
+records are subject to the Texas Public Information Act, Government Code
+Chapter 552, with disclosure exceptions. Private automated ingestion
+requires license sign-off. Review redistribution independently.
+The "Owner's name" field (corporatename) and streetaddress can identify
+sole proprietors. The adapter validates columns and keeps the original
+CSV bytes after approval. [Texas dataset](https://data.texas.gov/dataset/Credit-Law-Delinquent-List/ix8u-msb9) · [TABC site policies](https://www.tabc.texas.gov/about-us/tabc-site-policies/)
+
+### FMCSA Motus
+
+The official DOT catalog labels ar36-s8qt and 7ig2-b7mq Daily Difference.
+Its Common Core Rights field explicitly says CC0 1.0 for both, while
+Socrata's general license panel says the license is unspecified. The
+scoped probe counted 247 insurance rows and 1,614 revocation or
+suspension rows. The precise source cutoff defining the daily window
+needs verification. There are no person, telephone, or email columns
+in the observed schemas. Insurer names, policy numbers and public
+carrier identifiers still warrant downstream field review. Retain blank
+fields verbatim. Active or pending insurance deltas alone do not
+establish cancellation. DOT publishes a separate previous-policy
+difference dataset that explicitly includes cancellation dates and
+methods. Aggregate probes of both active insurance deltas found zero
+rows with all five sampled insurer and policy detail columns blank.
+The exact active-delta blank-field deletion semantics need
+publisher confirmation. [Insurance delta](https://data.transportation.gov/d/ar36-s8qt) · [Revocation and suspension delta](https://data.transportation.gov/d/7ig2-b7mq) · [Previous-policy dataset](https://data.transportation.gov/d/2hni-gnfq) · [CC0](https://creativecommons.org/publicdomain/zero/1.0/)
+
+The two All With History pages both say “No changes have been archived
+yet”. The insurance catalog describes active or pending policies.
+The revocation and suspension catalog describes repeat events per
+operating authority. These are descriptions of published records.
+Immutable retention of prior field values and every correction still
+needs verification. Rights is public on both assets and the license
+panel is unspecified. Both full tables are disabled and gated.
+
+| DOT asset | Rows | Columns | Original CSV bytes | Gzip transfer bytes |
+| --- | ---: | ---: | ---: | ---: |
+| wb4f-neki, full revocations/suspensions | 68,024 | 6 | 9,651,011 | 807,597 |
+| c5y8-a4uz, full insurance | 200,638 | 11 | 25,317,537 | 4,181,276 |
+| ar36-s8qt, daily insurance | 247 | 11 | 23,062 | 5,303 |
+| 7ig2-b7mq, daily revocations/suspensions | 1,614 | 6 | 234,458 | 18,056 |
+
+Full daily snapshots project 12.764 GB/year at the measured original
+sizes, or 1.821 GB/year at the measured gzip transfer sizes. Rawvault
+stores identity responses, so the raw projection drives the hold.
+A proposal for weekly capture or new storage compression requires a
+measured combined budget and operator review. The disabled feeds'
+ordinary reachability checks use metadata and HEAD only. DOT Order
+1351.34 describes federal data reuse, with provisions for rights in
+acquired material. Its PDF was readable through official document
+research. The rawvault-specific robots probe for that host returned
+403, so the configured snapshots use the reachable dataset declarations
+and the CC0 text where explicitly declared. [Full revocations](https://data.transportation.gov/d/wb4f-neki) · [Full insurance](https://data.transportation.gov/d/c5y8-a4uz) · [DOT Data Management Policy §34.4.26](https://www.transportation.gov/sites/dot.gov/files/2023-04/Policy%20-%20Data%20Management%20-%201351.34.pdf#page=8)
+
+### WARN workbooks
+
+California's index identifies one current XLSX. On December 22, 2026,
+the latest workbook was 82,326 bytes with Last-Modified December 17,
+2026 at 17:16:56 GMT. Historical fiscal-year
+reports on this page were linked as PDFs. The workbook may reset at a
+fiscal-year boundary. Archive the original Office bytes. Treat
+addresses and contact columns as potentially identifying, especially
+for small businesses. EDD's conditions discuss public records and
+separately protected material. [CA WARN index](https://edd.ca.gov/warn) · [EDD Conditions of Use](https://edd.ca.gov/en/about_edd/conditions_of_use)
+
+California is the sole scheduled state. The official Texas TWC page
+failed scoped hostname resolution. New York returned HTTP 200 with a
+Tableau dashboard and PDF-notice route. Washington returned HTTP 200
+with its database embedded from fortress.wa.gov. Illinois returned
+HTTP 200 with embedded application reports. No eligible direct
+CSV/XLSX was verified for these four states. Prior-year spreadsheet
+retention for those states needs verification. The portfolio permits
+three states total. Disable a state if the publisher switches to PDF or
+script-only access or repeatedly breaks the approved export shape.
+[Texas TWC](https://www.twc.texas.gov/data-reports/warn-notice) · [New York dashboard](https://dol.ny.gov/warn-dashboard) · [Washington database](https://esd.wa.gov/employer-requirements/layoffs-and-employee-notifications/worker-adjustment-and-retraining-notification-warn-layoff-and-closure-database) · [Illinois reports](https://www.illinoisworknet.com/LayoffRecovery/Pages/IllinoisWARNData.aspx)
+
+### CMS delta and enforcement boundaries
+
+The NPPES index provides version 2 weekly increments and monthly
+deactivations. December probes measured 6,470,854 and 2,729,757 bytes,
+respectively. A changing filename triggers a full hash. Each series
+uses archive size and validators when available. The delta portfolio
+does not supply a complete NPPES baseline or backfill. NPI records can
+contain individual provider names, professional addresses and contacts.
+Deactivation files contain NPI identifiers and dates that can be linked
+back to individuals. Review downstream linkage and redistribution.
+[NPPES index](https://download.cms.gov/nppes/NPI_Files.html) · [CMS dissemination policy](https://www.cms.gov/medicare/regulations-guidance/administrative-simplification/data-dissemination)
+
+The CMS archive captures its official CMP notice-list HTML. Its
+separate data.cms.gov enforcement data page failed the scoped robots
+check with HTTP 403. A lightweight CMS-hosted hospital web-directory
+export for this rule needs verification. The CY2026 requirements
+started January 1, 2026, with enforcement on April 1, 2026. The four
+allowed-amount data elements are median, 10th percentile, 90th
+percentile and claim count. The hospital TXT discoverability mechanism
+is a separate requirement. For any future cms-hpt.txt collector,
+approve a small list of exact HTTPS hostnames and paths, use a separate
+worker scope, honor robots, and apply byte, host and redirect limits.
+Record only TXT metadata in that follow-up. Hospital MRF retrieval is
+outside this portfolio. [CMS penalty list](https://www.cms.gov/priorities/key-initiatives/hospital-price-transparency/enforcement-actions) · [CMS HPT](https://www.cms.gov/priorities/key-initiatives/hospital-price-transparency) · [MLN7215754](https://www.cms.gov/files/document/mln7215754-hospital-price-transparency.pdf) · [CMS public-domain website policy](https://www.cms.gov/about-cms/web-policies-important-links/about-website/link-to-us)

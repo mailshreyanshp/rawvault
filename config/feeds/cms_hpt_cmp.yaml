@@ -1,0 +1,22 @@
+feed_id: cms_hpt_cmp
+pattern: direct_file
+group: lightweight
+tags: [speculative, latent_value]
+discovery_url: https://www.cms.gov/priorities/key-initiatives/hospital-price-transparency/enforcement-actions
+allowed_hosts: [www.cms.gov]
+respect_robots: true
+probe_head: true
+min_probe_interval_hours: 24
+max_probe_interval_hours: 72
+backstop_full_fetch_hours: 168
+change_warn_hours: 1440
+min_bytes: 1024
+max_bytes: 524288
+license: U.S. Government works, CMS penalty list
+license_id: US-Gov-Public-Domain-17USC105
+license_urls: [https://www.cms.gov/about-cms/web-policies-important-links/about-website/link-to-us]
+license_allowed_hosts: [www.cms.gov]
+attribution_text: Centers for Medicare & Medicaid Services
+pii_classification: public_hospital_enforcement_notices
+caveats:
+  - Archive the current official HTML list only. Linked PDFs and hospital sites are out of scope.

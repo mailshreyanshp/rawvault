@@ -9,7 +9,7 @@ from typing import Literal, Protocol
 
 import rawvault.config
 
-ResourceFormat = Literal["csv", "json", "jsonl", "xml", "zip", "gz"]
+ResourceFormat = Literal["csv", "html", "json", "jsonl", "xml", "zip", "gz"]
 EXPECTED_SIZE_DROP_TAG = "expected_size_drop"
 
 
@@ -24,6 +24,7 @@ class FetchTarget:
     max_bytes: int | None = None
     tags: tuple[str, ...] = ()
     skip_unchanged: bool = False
+    check_robots: bool = False
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

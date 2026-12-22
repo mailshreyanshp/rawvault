@@ -162,10 +162,15 @@ def _head_matches(
     client: rawvault.net.ScopedHttpClient,
     resolved: rawvault.contracts.ResolvedDownload,
     previous: rawvault.contracts.FeedStateSnapshot,
+    *,
+    html_index: bool = False,
 ) -> bool:
     try:
         with client.open(
-            resolved.url, headers=resolved.headers, method="HEAD"
+            resolved.url,
+            headers=resolved.headers,
+            method="HEAD",
+            html_index=html_index,
         ) as response:
             if rawvault.net.validator_scope(str(response.url)) != (
                 previous.last_validator_scope
@@ -228,9 +233,12 @@ def _download(
         if reusable and target.skip_unchanged and target.upstream_version:
             return _unchanged(target, reusable, "metadata")
         resolved = adapter.resolve(ctx, target)
+        check_robots = target.check_robots or target.format == "html"
         validators = None
         if reusable and ctx.config.probe_head:
-            if _head_matches(client, resolved, reusable):
+            if _head_matches(
+                client, resolved, reusable, html_index=check_robots
+            ):
                 return _unchanged(target, reusable, "head")
         elif reusable and reusable.last_validator_scope is not None:
             validators = rawvault.net.ConditionalRequest(
@@ -249,7 +257,10 @@ def _download(
             if limit is not None
         ]
         with client.open(
-            resolved.url, conditional=validators, headers=resolved.headers
+            resolved.url,
+            conditional=validators,
+            headers=resolved.headers,
+            html_index=check_robots,
         ) as response:
             blob = rawvault.validate.stage_response(
                 response,

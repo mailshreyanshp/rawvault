@@ -1,0 +1,28 @@
+feed_id: tx_tabc_delinquent
+pattern: direct_file
+group: lightweight
+tags: [speculative, latent_value]
+enabled: true
+discovery_url: https://data.texas.gov/api/views/ix8u-msb9
+allowed_hosts: [data.texas.gov]
+respect_robots: true
+api_authorized: Publisher exposes this dataset via public Socrata metadata and CSV export.
+min_probe_interval_hours: 6
+max_probe_interval_hours: 18
+backstop_full_fetch_hours: null
+change_warn_hours: 168
+min_bytes: 16
+max_bytes: 262144
+license: License unspecified in the Texas Socrata catalog
+license_urls:
+  - https://www.tabc.texas.gov/about-us/tabc-site-policies/
+license_allowed_hosts: [www.tabc.texas.gov]
+license_review_required: true
+attribution_text: Texas Alcoholic Beverage Commission
+pii_classification: contains_sole_proprietor_owner_names_and_street_addresses
+primary_keys: [id]
+caveats:
+  - Public information under Texas Government Code Chapter 552, subject to exceptions.
+  - Public redistribution requires licensing and sole-proprietor PII review.
+options:
+  export_url: https://data.texas.gov/api/v3/views/ix8u-msb9/export.csv

@@ -1,0 +1,28 @@
+feed_id: fmcsa_motus_insur_full
+pattern: direct_file
+group: lightweight
+tags: [speculative, latent_value]
+enabled: false
+discovery_url: https://data.transportation.gov/api/views/c5y8-a4uz
+allowed_hosts: [data.transportation.gov]
+respect_robots: true
+api_authorized: Publisher exposes this dataset via public Socrata metadata and CSV export.
+min_probe_interval_hours: 24
+max_probe_interval_hours: 168
+backstop_full_fetch_hours: null
+change_warn_hours: 336
+min_bytes: 16
+max_bytes: 38000000
+license: DOT catalog Rights public with unspecified Socrata license
+license_urls:
+  - https://data.transportation.gov/d/c5y8-a4uz
+license_allowed_hosts: [data.transportation.gov]
+license_review_required: true
+attribution_text: Federal Motor Carrier Safety Administration
+pii_classification: public_insurance_policy_identifiers_and_insurer_names
+primary_keys: []
+caveats:
+  - Full export exceeds the portfolio budget at daily frequency.
+  - The source describes active or pending policies. Review rights and archive cadence before enabling.
+options:
+  export_url: https://data.transportation.gov/api/v3/views/c5y8-a4uz/export.csv
