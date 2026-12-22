@@ -284,11 +284,22 @@ def run(
                 and request.profile is None,
             )
             if event.full_probe:
+                revision_changed = any(
+                    item.status == "verified"
+                    and (old := state.get(item.resource_id)) is not None
+                    and (
+                        item.url != old.last_url
+                        or bool(item.upstream_version)
+                        and item.upstream_version != old.last_upstream_version
+                    )
+                    for item in observations
+                )
                 checkpoint = rawvault.polling.advance(
                     feed,
                     event,
                     previous,
                     discovery_retry_at=outcome.retry_after,
+                    revision_changed=revision_changed,
                 )
                 event = event.model_copy(update={"probe_state": checkpoint})
             saved = _ledger_observations(event, state)

@@ -68,8 +68,9 @@ manual poller dispatch can limit its plan to one feed. The worker rechecks
 the deadline before probing to handle intervening runs.
 
 An unchanged poll multiplies the current interval by the feed's backoff
-factor and rounds up to a whole hour, capped at the maximum. A change resets
-the interval to the minimum. The first failure retries at the minimum and
+factor and rounds up to a whole hour, capped at the maximum. A content change
+or new publisher revision resets the interval to the minimum. The first
+failure retries at the minimum and
 consecutive failures increase the interval to the same cap. A provider
 `Retry-After` can postpone the probe further. A six-hour tick may run after
 the computed deadline.

@@ -33,6 +33,7 @@ class _Origin:
     def __init__(self) -> None:
         self.content = _OLD_CONTENT
         self.etag = '"first"'
+        self.version = ""
         self.methods: list[str] = []
 
     def respond(self, request: httpx.Request) -> httpx.Response:
@@ -86,7 +87,9 @@ def origin(monkeypatch: pytest.MonkeyPatch) -> _Origin:
                 client,
                 rawvault.feeds._template.ADAPTER,
                 request,
-                rawvault.contracts.FetchTarget("resource", _URL, "csv"),
+                rawvault.contracts.FetchTarget(
+                    "resource", _URL, "csv", upstream_version=upstream.version
+                ),
                 staging / "0.part",
             )
         return rawvault.worker.Outcome(observations=(observation,))
@@ -188,6 +191,24 @@ def test_expired_backstop_hashes_without_duplicate_blob(
     check.assertEqual(state["last_changed_at"], _OLD_TIME)
     check.assertEqual(state["last_checked_at"], result.finished_at)
     check.assertEqual(state["last_full_fetch_at"], result.finished_at)
+
+
+def test_new_revision_with_identical_bytes_resets_probe_interval(
+    tmp_path: pathlib.Path, origin: _Origin
+) -> None:
+    """Respond to upstream revisions without claiming the content changed."""
+    check = unittest.TestCase()
+    feed = _feed()
+    first = _run(tmp_path, feed)
+    _run(tmp_path, feed)
+    origin.version = "revised"
+    event = _run(tmp_path, feed)
+    state = rawvault.catalog.read_probe_states(tmp_path)[feed.feed_id]
+    check.assertEqual(event.observations[0].status, "verified")
+    check.assertEqual(state.outcome, "changed")
+    check.assertEqual(state.current_probe_interval_hours, 6)
+    check.assertEqual(state.last_changed_at, first.finished_at)
+    check.assertEqual(len(rawvault.catalog.blobs(tmp_path)), 1)
 
 
 def test_unchanged_polls_keep_only_one_set_of_observations_per_day(

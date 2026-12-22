@@ -33,16 +33,19 @@ def advance(
     previous: rawvault.ledger.ProbeState,
     *,
     discovery_retry_at: str | None = None,
+    revision_changed: bool = False,
 ) -> rawvault.ledger.ProbeState:
     """Calculate a bounded next interval using the unfiltered probe result."""
     result = _outcome(event)
     changed = any(item.status == "archived" for item in event.observations)
+    if revision_changed and result == "unchanged":
+        result = "changed"
     complete = event.status == "ok" and all(
         item.status != "deferred" for item in event.observations
     )
     floor = feed.min_probe_interval_hours
     interval = max(floor, previous.current_probe_interval_hours or floor)
-    if changed:
+    if changed or revision_changed:
         interval = floor
     elif result == "unchanged" or (
         result in _URGENT and previous.consecutive_failures
