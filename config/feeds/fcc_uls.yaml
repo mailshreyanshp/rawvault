@@ -1,6 +1,7 @@
 feed_id: fcc_uls
 pattern: directory_index
 tier: lightweight
+enabled: false
 cadence: [daily, weekly]
 discovery_url: https://data.fcc.gov/download/pub/uls/daily/
 allowed_hosts: [data.fcc.gov]
@@ -12,6 +13,7 @@ license: Public Domain U.S. Government (FCC Open Data x28i-i4z4)
 pii_classification: contains_public_register_licensee_names_and_mailing_addresses
 primary_keys: [unique_system_identifier]
 caveats:
+  - GitHub-hosted probes cannot verify robots.txt. Keep scheduled ingestion disabled until the scoped probe succeeds.
   - EN entity records can contain names and mailing addresses. Keep raw ZIPs private.
   - Daily filenames are reused by weekday. Complete ZIPs use publisher service names.
   - Counts-only daily ZIPs represent empty deltas and are retained as such.

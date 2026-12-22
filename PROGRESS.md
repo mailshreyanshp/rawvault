@@ -11,3 +11,9 @@
 | M6 | Complete | [Morning report](MORNING_REPORT.md) records the eight hosted endpoint results, seven independent checks, credential rotation commands and remaining caveats. The reviewed revision passed [CI](https://github.com/mailshreyanshp/rawvault/actions/runs/50969391241), [R2 ingest and full hash](https://github.com/mailshreyanshp/rawvault/actions/runs/50969457154) and [private compaction](https://github.com/mailshreyanshp/rawvault/actions/runs/50969539980). [Repeat audit](https://github.com/mailshreyanshp/rawvault/actions/runs/50969454402) confirmed seven accessible feeds and the FCC robots restriction. |
 
 The operator asked to provision the empty GitHub repository and R2 bucket during M2. Those resources were created before the code push. The final selected Cloudflare account was the authenticated account other than `personal`. No deployment credentials were installed in this milestone.
+
+## Scheduled ingestion follow-up
+
+- Daily at 02:17 UTC covers `ca_grants_offered`, `openfda`, `uk_charity_commission` and `uk_fhrs`.
+- Monthly on the 2nd at 04:23 UTC covers `sba_7a_504` and `sg_acra_col2`.
+- Weekly on Sunday at 03:43 UTC has an empty matrix. EPA still requires component-license review. A direct read of FCC's robots policy found only a PiplBot restriction. The scoped hosted crawler received HTTP 403 for `robots.txt` on both cadences, so FCC is disabled for scheduling and remains in the endpoint audit. [Hosted audit](https://github.com/mailshreyanshp/rawvault/actions/runs/50970282007) · [FCC robots policy](https://data.fcc.gov/robots.txt) · [Diagnostic issue](https://github.com/mailshreyanshp/rawvault/issues/1)
