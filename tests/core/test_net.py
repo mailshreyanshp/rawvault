@@ -160,7 +160,11 @@ class NetworkTest(unittest.TestCase):
             with client.open(
                 "https://records.example/index",
                 conditional=rawvault.net.ConditionalRequest(
-                    '"etag"', "Thu, 01 Jan 2026 00:00:00 GMT"
+                    '"etag"',
+                    "Thu, 01 Jan 2026 00:00:00 GMT",
+                    rawvault.net.validator_scope(
+                        "https://records.example/index"
+                    ),
                 ),
             ) as response:
                 self.assertEqual(response.status_code, 304)
@@ -172,6 +176,84 @@ class NetworkTest(unittest.TestCase):
                 request.headers["If-Modified-Since"],
                 "Thu, 01 Jan 2026 00:00:00 GMT",
             )
+
+    def test_redirect_validators_follow_the_previous_representation(
+        self,
+    ) -> None:
+        """Avoid applying validators to a new path on the publisher host."""
+        next_path = "/stable.csv"
+        sent: list[tuple[str, str | None]] = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            sent.append(
+                (request.url.path, request.headers.get("If-None-Match"))
+            )
+            if request.url.path == "/latest":
+                return httpx.Response(302, headers={"Location": next_path})
+            return httpx.Response(304)
+
+        condition = rawvault.net.ConditionalRequest(
+            etag='"same-tag"',
+            scope=rawvault.net.validator_scope(
+                "https://records.example/stable.csv"
+            ),
+        )
+        url = "https://records.example/latest"
+        with self._client(respond) as client:
+            with client.open(url, conditional=condition) as response:
+                self.assertEqual(response.status_code, 304)
+            self.assertEqual(
+                sent, [("/latest", None), ("/stable.csv", '"same-tag"')]
+            )
+            sent.clear()
+            next_path = "/release.csv"
+            with self.assertRaisesRegex(rawvault.net.NetworkError, "matching"):
+                with client.open(url, conditional=condition):
+                    self.fail("Unsolicited HTTP 304 was accepted")
+            self.assertEqual(sent, [("/latest", None), ("/release.csv", None)])
+
+    def test_retry_after_applies_to_other_resources_on_that_host(self) -> None:
+        """Retain a publisher cooldown after returning the first failure."""
+        sent: list[str] = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            sent.append(request.url.path)
+            if request.url.path == "/limited":
+                return httpx.Response(429, headers={"Retry-After": "600"})
+            return httpx.Response(200, content=b"[]")
+
+        with self._client(respond) as client:
+            with self.assertRaises(rawvault.net.NetworkError) as first:
+                client.get_json("https://records.example/limited")
+            self.assertEqual(first.exception.retry_after, 600)
+            with self.assertRaises(rawvault.net.NetworkError) as second:
+                client.get_json("https://records.example/next")
+            self.assertEqual(second.exception.retry_after, 600)
+            self.assertEqual(second.exception.status, 429)
+            self.assertEqual(sent, ["/limited"])
+            self.assertEqual(
+                client.get_json("https://download.example/other-host"), []
+            )
+            self.clock.sleep(601)
+            self.assertEqual(
+                client.get_json("https://records.example/next"), []
+            )
+            self.assertEqual(sent, ["/limited", "/other-host", "/next"])
+
+    def test_robots_checks_the_normalized_path(self) -> None:
+        """Evaluate robots rules against the same path used for the request."""
+        paths: list[str] = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            paths.append(request.url.path)
+            return httpx.Response(
+                200, text="User-agent: rawvault\nDisallow: /private\n"
+            )
+
+        with self._client(respond) as client:
+            with self.assertRaisesRegex(rawvault.net.NetworkError, "disallows"):
+                client.get_text("https://records.example/index/../private")
+        self.assertEqual(paths, ["/robots.txt"])
 
     def test_signed_url_canonicalization_and_error_redaction(self) -> None:
         """Keep identity parameters while omitting signed credentials."""

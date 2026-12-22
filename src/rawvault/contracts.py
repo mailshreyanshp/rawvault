@@ -72,6 +72,7 @@ class FeedStateSnapshot:
     byte_history: tuple[int, ...] = ()
     retry_after: str | None = None
     consecutive_failures: int = 0
+    last_validator_scope: str | None = None
 
     @property
     def median_bytes(self) -> int | None:

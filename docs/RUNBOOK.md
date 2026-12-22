@@ -72,7 +72,13 @@ activity and only update `state/heartbeat.json`. [GitHub schedule behavior](http
 | Missing or corrupt catalog | Move the closed catalog and any WAL sidecars to private incident storage. Run `uv run rawvault rebuild-catalog` from the durable ledger. |
 | Missing or corrupted blob | Preserve the object and its ledger evidence. Restore a proven archive copy into a separate recovery vault and verify with `--full-hash`. |
 | R2 credentials unavailable | Keep `VAULT_STORAGE_MODE=local` in the operator shell. Preserve local ledger and blobs for `sync-cloud` after token setup. |
+| Cloud ledger has unpublished local events | Migrate the local vault with `uv run rawvault sync-cloud`, or use a separate project checkout and vault for cloud mode. |
 | Staging or quarantine space pressure | Review age against `staging_retention_hours` and `quarantine_retention_hours`. These are operator review thresholds. Keep forensic evidence until reviewed. |
+
+Keep each feed on one writer at a time across workstation and hosted
+ingestion. The local lock coordinates one vault directory and Actions
+concurrency coordinates hosted jobs. Pause that feed's scheduled execution
+before ingesting it manually from another machine against the same bucket.
 
 Catalog compaction materializes the SQLite database, per-feed manifests,
 frontier state, and provenance index. Every snapshot has a private R2

@@ -1,9 +1,11 @@
 """Isolate workers and commit validated archive observations."""
 
+import contextlib
 import datetime
 import os
 import pathlib
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -167,7 +169,9 @@ def _commit_observations(
                         "staged blob missing or not a regular file"
                     )
                 backend.put_file(path, digest, size)
-            if not backend.verify(key, digest, size):
+            if not backend.verify(
+                key, digest, size, full_hash=observation.status == "unchanged"
+            ):
                 raise ValueError("archive object failed identity verification")
         committed.append(observation)
     return tuple(committed)
@@ -210,31 +214,49 @@ def run(
         state = rawvault.catalog.read_state(vault, feed.feed_id)
         request = request.model_copy(update={"state": tuple(state.values())})
         rawvault.alerts.ping(feed.feed_id, "start")
-        outcome = _worker(root, settings, feed, staging, request)
-        backend: rawvault.storage.base.StorageBackend = (
-            cloud
-            if cloud is not None
-            else rawvault.storage.local.LocalCASBackend(vault)
-        )
-        observations = _commit_observations(outcome, staging, backend)
-        event = rawvault.ledger.RunEvent(
-            feed_id=feed.feed_id,
-            run_id=run_id,
-            started_at=started_at,
-            finished_at=datetime.datetime.now(datetime.UTC).isoformat(),
-            status=_run_status(observations, outcome.error),
-            observations=observations,
-            license=feed.license,
-            freshness_sla_hours=feed.freshness_hours,
-            caveats=feed.caveats,
-            pii_classification=feed.pii_classification or "",
-            license_review_required=feed.license_review_required,
-            error=outcome.error,
-        )
-        path = rawvault.ledger.append(vault, event)
-        if cloud is not None:
-            rawvault.storage.s3_compat.upload_ledger(cloud, vault, path)
-        rawvault.catalog.rebuild(vault)
+        try:
+            outcome = _worker(root, settings, feed, staging, request)
+            backend: rawvault.storage.base.StorageBackend = (
+                cloud
+                if cloud is not None
+                else rawvault.storage.local.LocalCASBackend(vault)
+            )
+            observations = _commit_observations(outcome, staging, backend)
+            event = rawvault.ledger.RunEvent(
+                feed_id=feed.feed_id,
+                run_id=run_id,
+                started_at=started_at,
+                finished_at=datetime.datetime.now(datetime.UTC).isoformat(),
+                status=_run_status(observations, outcome.error),
+                observations=observations,
+                license=feed.license,
+                freshness_sla_hours=feed.freshness_hours,
+                caveats=feed.caveats,
+                pii_classification=feed.pii_classification or "",
+                license_review_required=feed.license_review_required,
+                error=outcome.error,
+            )
+            if cloud is not None:
+                pending = staging / "publication"
+                path = rawvault.ledger.append(pending, event)
+                rawvault.storage.s3_compat.upload_ledger(cloud, pending, path)
+            rawvault.ledger.append(vault, event)
+            rawvault.catalog.rebuild(vault)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+            ping_ok = rawvault.alerts.ping(feed.feed_id, "fail")
+            with contextlib.suppress(OSError):
+                rawvault.alerts.report(
+                    vault,
+                    run_id,
+                    {
+                        "feed_id": feed.feed_id,
+                        "run_id": run_id,
+                        "status": "failed",
+                        "error": type(error).__name__,
+                        "healthcheck_ok": ping_ok,
+                    },
+                )
+            raise
         ping_ok = rawvault.alerts.ping(
             feed.feed_id, "success" if event.status == "ok" else "fail"
         )

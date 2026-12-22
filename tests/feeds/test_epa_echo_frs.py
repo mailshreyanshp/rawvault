@@ -11,7 +11,7 @@ import rawvault.config
 import rawvault.contracts
 import rawvault.feeds.epa_echo_frs
 
-_ROOT = pathlib.Path(__file__).resolve().parents[2]
+_ROOT = pathlib.Path(__file__).parents[2]
 _FIXTURES = _ROOT / "tests/fixtures/epa_echo_frs"
 
 

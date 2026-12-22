@@ -12,7 +12,7 @@ import rawvault.config
 import rawvault.contracts
 import rawvault.feeds.uk_charity_commission
 
-_ROOT = pathlib.Path(__file__).resolve().parents[2]
+_ROOT = pathlib.Path(__file__).parents[2]
 _FIXTURES = _ROOT / "tests/fixtures/uk_charity_commission"
 
 

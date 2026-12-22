@@ -13,7 +13,7 @@ import rawvault.contracts
 import rawvault.registry
 import rawvault.scaffold
 
-_ROOT = pathlib.Path(__file__).resolve().parents[2]
+_ROOT = pathlib.Path(__file__).parents[2]
 
 
 class _SyntheticContext:

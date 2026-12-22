@@ -138,6 +138,7 @@ def _unchanged(
         upstream_version=target.upstream_version
         or previous.last_upstream_version,
         tags=target.tags,
+        validator_scope=previous.last_validator_scope,
     )
 
 
@@ -168,9 +169,12 @@ def _download(
             and target.upstream_version == previous.last_upstream_version
         ):
             return _unchanged(target, previous)
-        validators = rawvault.net.ConditionalRequest(
-            previous.last_etag, previous.last_modified
-        )
+        if previous.last_validator_scope is not None:
+            validators = rawvault.net.ConditionalRequest(
+                previous.last_etag,
+                previous.last_modified,
+                previous.last_validator_scope,
+            )
     try:
         resolved = adapter.resolve(ctx, target)
         limits = [
@@ -202,8 +206,17 @@ def _download(
             etag = response.headers.get("etag")
             modified = response.headers.get("last-modified")
             source_url = rawvault.net.redact_url(str(response.url))
+            scope = (
+                rawvault.net.validator_scope(str(response.url))
+                if etag or modified
+                else None
+            )
         if blob is None:
-            if previous is None or previous.last_sha256 is None:
+            if (
+                previous is None
+                or previous.last_sha256 is None
+                or validators is None
+            ):
                 return _failure(target, previous, "unexpected 304 response")
             return _unchanged(target, previous)
         post_check = adapter.post_check(ctx, target, destination)
@@ -243,6 +256,7 @@ def _download(
             size=blob.size,
             etag=etag,
             last_modified=modified,
+            validator_scope=scope,
             upstream_version=target.upstream_version,
             tags=tags,
         )

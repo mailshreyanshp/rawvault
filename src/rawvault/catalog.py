@@ -36,7 +36,7 @@ _TABLES: tuple[tuple[str, str], ...] = (
         "feed_id TEXT NOT NULL, resource_id TEXT NOT NULL, last_etag TEXT,"
         "last_modified TEXT, last_upstream_version TEXT NOT NULL,"
         "last_sha256 TEXT, last_size INTEGER, median_bytes INTEGER,"
-        "byte_history TEXT NOT NULL,"
+        "byte_history TEXT NOT NULL, validator_scope TEXT,"
         "PRIMARY KEY (feed_id, resource_id)",
     ),
     (
@@ -99,6 +99,9 @@ def _advance(
             last_sha256=item.sha256 or old.last_sha256,
             last_size=item.size if archiving else old.last_size,
             byte_history=history,
+            last_validator_scope=(
+                item.validator_scope if archiving else old.last_validator_scope
+            ),
         )
     if item.status != "deferred" or previous is None:
         current = dataclasses.replace(
@@ -174,7 +177,7 @@ def _store_state(
     for (feed, resource), projection in sorted(projections.items()):
         state = projection.snapshot
         connection.execute(
-            "INSERT INTO feed_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO feed_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 feed,
                 resource,
@@ -185,6 +188,7 @@ def _store_state(
                 state.last_size,
                 state.median_bytes,
                 json.dumps(state.byte_history),
+                state.last_validator_scope,
             ),
         )
         connection.execute(
@@ -252,7 +256,7 @@ def _rebuild(root: pathlib.Path) -> dict[str, int]:
             for table, schema in _TABLES:
                 conn.execute(f"DROP TABLE IF EXISTS {table}")
                 conn.execute(f"CREATE TABLE {table} ({schema})")
-            conn.execute("INSERT INTO schema_migrations VALUES (1), (2)")
+            conn.execute("INSERT INTO schema_migrations VALUES (1), (2), (3)")
             for event, path in events:
                 _store_run(conn, event, base.hash_file(path)[0])
                 for ordinal, item in enumerate(event.observations):
@@ -303,15 +307,19 @@ def read_state(
     """Read conditional validators, size history, and retry deadlines."""
     if not (root / "catalog.db").exists():
         return {}
-    query = (
-        "SELECT s.resource_id, last_etag, last_modified, last_upstream_version,"
-        "last_sha256, last_size, byte_history, retry_after, "
-        "consecutive_failures"
-        " FROM feed_state s JOIN frontier f USING (feed_id, resource_id)"
-        " WHERE s.feed_id = ? ORDER BY s.resource_id"
-    )
     states = {}
     with contextlib.closing(sqlite3.connect(root / "catalog.db")) as conn:
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(feed_state)")
+        }
+        scope = "validator_scope" if "validator_scope" in columns else "NULL"
+        query = (
+            "SELECT s.resource_id, last_etag, last_modified,"
+            "last_upstream_version, last_sha256, last_size, byte_history,"
+            f"retry_after, consecutive_failures, {scope}"
+            " FROM feed_state s JOIN frontier f USING (feed_id, resource_id)"
+            " WHERE s.feed_id = ? ORDER BY s.resource_id"
+        )
         for row in conn.execute(query, (feed_id,)):
             states[row[0]] = contracts.FeedStateSnapshot(
                 resource_id=row[0],
@@ -323,6 +331,7 @@ def read_state(
                 byte_history=tuple(cast(list[int], json.loads(row[6]))),
                 retry_after=row[7],
                 consecutive_failures=row[8],
+                last_validator_scope=row[9],
             )
     return states
 

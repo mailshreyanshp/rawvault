@@ -72,8 +72,7 @@ It retrieves the ledger and verifies uploaded bytes before advancing.
   "Statement": [{
     "Effect": "Allow",
     "Action": "s3:ListBucket",
-    "Resource": "arn:aws:s3:::YOUR-RAWVAULT-BUCKET",
-    "Condition": {"StringLike": {"s3:prefix": "ledger/*"}}
+    "Resource": "arn:aws:s3:::YOUR-RAWVAULT-BUCKET"
   }, {
     "Effect": "Allow",
     "Action": "s3:GetObject",
@@ -85,6 +84,10 @@ It retrieves the ledger and verifies uploaded bytes before advancing.
   }]
 }
 ```
+
+The dedicated bucket grants bucket-scoped `ListBucket` so AWS can report an
+absent object as HTTP 404 during a preflight HEAD. Object reads and writes
+remain scoped to the archive prefixes. [AWS HeadObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html)
 
 Add a bucket policy requiring `If-None-Match` on object creation for the
 archive writer, including multipart completion. Exempt intermediate part

@@ -258,13 +258,23 @@ def from_env(prefix: str = "VAULT_CLOUD_") -> S3CompatBackend:
 
 
 def fetch_ledger(backend: S3CompatBackend, root: pathlib.Path) -> int:
-    """Materialize and checksum remote ledger events in a vault."""
+    """Materialize the cloud ledger and reject unpublished local events."""
+    saved = {
+        path.relative_to(root).as_posix()
+        for path in (root / "ledger").rglob("*.json")
+    }
+    keys = backend.ledger_keys()
+    if saved.difference(keys):
+        raise CloudError(
+            "Local ledger has unpublished events. Run rawvault sync-cloud "
+            "or select a separate cloud vault."
+        )
     staging = root / "staging"
     staging.mkdir(parents=True, exist_ok=True)
     count = 0
     with tempfile.TemporaryDirectory(dir=staging) as directory:
         candidate = pathlib.Path(directory) / "event.json"
-        for key in backend.ledger_keys():
+        for key in keys:
             backend.fetch_file(key, candidate)
             event = ledger.read(candidate, key)
             checksum, size = base.hash_file(candidate)

@@ -16,7 +16,7 @@ import rawvault.runner
 import rawvault.scaffold
 import rawvault.worker
 
-_ROOT = pathlib.Path(__file__).resolve().parents[2]
+_ROOT = pathlib.Path(__file__).parents[2]
 
 
 def _response(request: httpx.Request) -> httpx.Response:

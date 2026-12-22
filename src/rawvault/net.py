@@ -4,6 +4,7 @@ import contextlib
 import dataclasses
 import datetime
 import email.utils
+import hashlib
 import ipaddress
 import json
 import math
@@ -60,8 +61,17 @@ _SIGNED_KEYS = frozenset(
 )
 _SIGNED_PREFIXES = ("x-amz-", "x-goog-", "x-ms-")
 _CONTROLLED_HEADERS = frozenset(
-    {"host", "user-agent", "cookie", "proxy-authorization", "accept-encoding"}
+    {
+        "host",
+        "user-agent",
+        "cookie",
+        "proxy-authorization",
+        "accept-encoding",
+        "if-none-match",
+        "if-modified-since",
+    }
 )
+_VALIDATORS = ("If-None-Match", "If-Modified-Since")
 _HTML_TAG = re.compile(
     rb"<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>]",
     re.IGNORECASE,
@@ -102,6 +112,7 @@ class ConditionalRequest:
 
     etag: str | None = None
     last_modified: str | None = None
+    scope: str | None = None
 
 
 @dataclasses.dataclass(slots=True)
@@ -111,6 +122,8 @@ class _HostPace:
     available_at: float = 0.0
     latency: float = 0.0
     failures: int = 0
+    retry_at: float = 0.0
+    retry_status: int | None = None
 
 
 def join_url(base: str, url: str) -> str:
@@ -147,6 +160,14 @@ def _hostname(parsed: urllib.parse.SplitResult) -> str:
         raise NetworkError("URL host is invalid") from None
 
 
+def _normalized_http_url(url: str) -> httpx.URL:
+    _split(url)
+    try:
+        return httpx.URL(url)
+    except (httpx.InvalidURL, UnicodeError):
+        raise NetworkError("Invalid HTTPS URL") from None
+
+
 def canonical_url(url: str) -> str:
     """Build a reproducible key with signed parameters and fragments removed."""
     parsed = _split(url)
@@ -180,6 +201,12 @@ def redact_url(url: str) -> str:
     return urllib.parse.urlunsplit(
         ("https", f"[{host}]" if ":" in host else host, parsed.path, "", "")
     )
+
+
+def validator_scope(url: str) -> str:
+    """Fingerprint the canonical representation without storing its query."""
+    canonical = canonical_url(str(_normalized_http_url(url)))
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def looks_like_html(prefix: bytes) -> bool:
@@ -415,13 +442,25 @@ class ScopedHttpClient:
 
     def _pace_host(self, host: str) -> _HostPace:
         pace = self._pace.setdefault(host, _HostPace())
-        remaining = pace.available_at - self._monotonic()
+        now = self._monotonic()
+        server_wait = pace.retry_at - now
+        if server_wait > self._settings.max_retry_after:
+            raise NetworkError(
+                "Provider Retry-After deadline is still active",
+                status=pace.retry_status,
+                retry_after=server_wait,
+            )
+        remaining = max(pace.available_at, pace.retry_at) - now
         if remaining > 0:
             self._sleep(remaining)
         return pace
 
     def _update_pace(
-        self, pace: _HostPace, started: float, status: int
+        self,
+        pace: _HostPace,
+        started: float,
+        status: int,
+        retry_after: float | None = None,
     ) -> None:
         now = self._monotonic()
         pace.latency = 0.75 * pace.latency + 0.25 * (now - started)
@@ -431,17 +470,20 @@ class ScopedHttpClient:
             pace.failures = max(0, pace.failures - 1)
         interval = max(1 / self._rate, 2 * pace.latency) * 2**pace.failures
         pace.available_at = now + interval
+        if retry_after is not None and now + retry_after > pace.retry_at:
+            pace.retry_at = now + retry_after
+            pace.retry_status = status
 
     def _send(
         self,
         method: str,
-        url: str,
+        original: httpx.URL,
         host: str,
         headers: Mapping[str, str],
         attempt: int,
     ) -> httpx.Response:
+        pace = self._pace_host(host)
         addresses = _validated_addresses(host, self._resolve)
-        original = httpx.URL(url)
         address = addresses[attempt % len(addresses)]
         # Use the checked address for TCP and preserve the origin's HTTP and
         # certificate identities. No DNS resolution occurs between checks.
@@ -460,7 +502,6 @@ class ScopedHttpClient:
             },
             extensions={"sni_hostname": host},
         )
-        pace = self._pace_host(host)
         started = self._monotonic()
         try:
             response = self._client.send(request, stream=True)
@@ -471,7 +512,12 @@ class ScopedHttpClient:
             ) from None
         except httpx.HTTPError:
             raise NetworkError("HTTPS request failed") from None
-        self._update_pace(pace, started, response.status_code)
+        retry_after = (
+            _retry_seconds(response.headers.get("Retry-After"))
+            if response.status_code in {429, 503}
+            else None
+        )
+        self._update_pace(pace, started, response.status_code, retry_after)
         request.url = original
         return response
 
@@ -484,10 +530,12 @@ class ScopedHttpClient:
         robots: bool,
         attempt: int,
         trace: bool,
+        conditional: ConditionalRequest | None = None,
     ) -> httpx.Response:
         previous_host: str | None = None
         for _ in range(self._settings.max_redirects + 1):
-            parsed = _split(url)
+            normalized = _normalized_http_url(url)
+            parsed = urllib.parse.urlsplit(str(normalized))
             host = _hostname(parsed)
             if trace:
                 self.last_hops += (host,)
@@ -496,7 +544,20 @@ class ScopedHttpClient:
                 headers = {}
             if robots and self._feed.respect_robots:
                 self._check_robots(host, parsed)
-            response = self._send(method, url, host, headers, attempt)
+            hop_headers = dict(headers)
+            if (
+                conditional is not None
+                and conditional.scope is not None
+                and conditional.scope == validator_scope(str(normalized))
+            ):
+                for name, value in zip(
+                    _VALIDATORS, (conditional.etag, conditional.last_modified)
+                ):
+                    if value:
+                        hop_headers[name] = value
+            response = self._send(
+                method, normalized, host, hop_headers, attempt
+            )
             if trace:
                 self.last_status = response.status_code
             if response.status_code not in _REDIRECTS:
@@ -508,7 +569,7 @@ class ScopedHttpClient:
                         "Redirect omitted the Location header",
                         status=response.status_code,
                     )
-                url = join_url(url, location)
+                url = join_url(str(normalized), location)
                 previous_host = host
         raise NetworkError("Redirect limit exceeded", status=self.last_status)
 
@@ -569,11 +630,6 @@ class ScopedHttpClient:
             for name, value in (headers or {}).items()
             if name.lower() not in _CONTROLLED_HEADERS
         }
-        if conditional is not None:
-            if conditional.etag:
-                request_headers["If-None-Match"] = conditional.etag
-            if conditional.last_modified:
-                request_headers["If-Modified-Since"] = conditional.last_modified
         for attempt in range(self._settings.max_attempts):
             self.last_hops = ()
             self.last_status = None
@@ -585,6 +641,7 @@ class ScopedHttpClient:
                     robots=html_index,
                     attempt=attempt,
                     trace=True,
+                    conditional=conditional,
                 )
             except NetworkError as error:
                 if (
@@ -595,6 +652,14 @@ class ScopedHttpClient:
                 self._sleep(self._jitter(attempt))
                 continue
             status = response.status_code
+            if status == 304 and not any(
+                header in response.request.headers for header in _VALIDATORS
+            ):
+                response.close()
+                raise NetworkError(
+                    "Upstream returned 304 without matching validators",
+                    status=304,
+                )
             if status in {200, 304} or (allow_created and status == 201):
                 with contextlib.closing(response):
                     try:

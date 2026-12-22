@@ -5,7 +5,7 @@ import hashlib
 import pathlib
 import re
 import tempfile
-from typing import Literal
+from typing import Literal, cast
 
 import pydantic
 
@@ -37,6 +37,19 @@ class Observation(pydantic.BaseModel):
     error: str | None = None
     source_url: str | None = None
     cursor: str | None = None
+    validator_scope: str | None = pydantic.Field(
+        default=None, pattern=r"^[a-f0-9]{64}$"
+    )
+
+    @pydantic.model_serializer(mode="wrap")
+    def serialize(
+        self, handler: pydantic.SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        """Preserve canonical v1 bytes for events without scoped validators."""
+        payload = cast(dict[str, object], handler(self))
+        if self.validator_scope is None:
+            payload.pop("validator_scope", None)
+        return payload
 
     @pydantic.model_validator(mode="after")
     def check_blob_identity(self) -> "Observation":

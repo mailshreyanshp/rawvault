@@ -1,5 +1,6 @@
 """Operate a local or S3-compatible rawvault archive."""
 
+import datetime
 import json
 import os
 import pathlib
@@ -12,6 +13,7 @@ import typer
 
 import rawvault.catalog
 import rawvault.config
+import rawvault.ledger
 import rawvault.net
 import rawvault.registry
 import rawvault.runner
@@ -283,14 +285,22 @@ def sync_cloud(
     rawvault.catalog.rebuild(vault)
     for digest, size in rawvault.catalog.blobs(vault):
         key = rawvault.storage.base.blob_key(digest)
-        if not cloud.verify(key, digest, size):
+        if not cloud.verify(key, digest, size, full_hash=True):
             cloud.put_file(vault / key, digest, size)
     for event in _ledger_paths(vault):
         rawvault.storage.s3_compat.upload_ledger(cloud, vault, event)
 
 
 def _ledger_paths(vault: pathlib.Path) -> list[pathlib.Path]:
-    return sorted((vault / "ledger").glob("year=*/month=*/day=*/*.json"))
+    paths = (vault / "ledger").glob("year=*/month=*/day=*/*.json")
+    return sorted(paths, key=lambda path: _ledger_order(path, vault))
+
+
+def _ledger_order(
+    path: pathlib.Path, vault: pathlib.Path
+) -> tuple[datetime.datetime, str, str]:
+    event = rawvault.ledger.read(path, path.relative_to(vault).as_posix())
+    return rawvault.ledger.sort_key(event)
 
 
 @app.command("mirror-local")

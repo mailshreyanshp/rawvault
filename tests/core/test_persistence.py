@@ -14,9 +14,12 @@ import unittest.mock
 import botocore.response
 import mypy_boto3_s3
 
+import rawvault.alerts as alerts
 import rawvault.catalog as catalog
+import rawvault.config as config
 import rawvault.contracts as contracts
 import rawvault.ledger as ledger
+import rawvault.runner as runner
 import rawvault.storage.base as base
 import rawvault.storage.local as local
 import rawvault.storage.replication as replication
@@ -117,7 +120,17 @@ class PersistenceTest(unittest.TestCase):
 
     def test_replay_after_catalog_removal(self) -> None:
         """Recreate SQLite and projections, keeping the archived 304 base."""
-        self._append(self._event())
+        scope = "a" * 64
+        event = self._event().model_copy(
+            update={
+                "observations": (
+                    self._archive().model_copy(
+                        update={"validator_scope": scope}
+                    ),
+                ),
+            }
+        )
+        self._append(event)
         event = ledger.RunEvent(
             feed_id="synthetic",
             run_id="run-2",
@@ -145,6 +158,7 @@ class PersistenceTest(unittest.TestCase):
         state = catalog.read_state(self.root, "synthetic")["fixture"]
         self.assertEqual(state.last_sha256, self.sha256)
         self.assertEqual(state.last_etag, '"v1"')
+        self.assertEqual(state.last_validator_scope, scope)
 
     def test_failed_transaction_preserves_wal_snapshot(self) -> None:
         """Roll back a failed rebuild and leave committed state readable."""
@@ -213,6 +227,73 @@ class PersistenceTest(unittest.TestCase):
         )
         receipt = self.root / "state" / "replicated" / f"{self.sha256}.json"
         self.assertTrue(receipt.is_file())
+
+    def test_cloud_history_refuses_unpublished_events(self) -> None:
+        """Require an explicit push before using a local vault in cloud mode."""
+        self._append(self._event())
+        remote = unittest.mock.Mock(spec=s3_compat.S3CompatBackend)
+        remote.ledger_keys.return_value = ()
+        with self.assertRaisesRegex(
+            s3_compat.CloudError, "rawvault sync-cloud"
+        ):
+            s3_compat.fetch_ledger(remote, self.root)
+
+    def test_cloud_publication_failure_does_not_publish_local_event(
+        self,
+    ) -> None:
+        """Keep rejected cloud events out of replay and ping failure."""
+        feed = config.FeedConfig(
+            feed_id="synthetic",
+            pattern="direct_file",
+            discovery_url="https://example.org/synthetic.csv",
+            allowed_hosts=("example.org",),
+            license="Synthetic fixture",
+        )
+        remote = unittest.mock.Mock(spec=s3_compat.S3CompatBackend)
+        remote.ledger_keys.return_value = ()
+        remote.verify.return_value = True
+
+        def process(
+            root: pathlib.Path,
+            settings: config.Settings,
+            feed_config: config.FeedConfig,
+            staging: pathlib.Path,
+            request: worker.Request,
+        ) -> worker.Outcome:
+            self.assertEqual(request.state, ())
+            (staging / "0.part").write_bytes(self.payload)
+            return worker.Outcome(observations=(self._archive(),))
+
+        with (
+            unittest.mock.patch.object(
+                runner, "cloud_backend", return_value=remote
+            ),
+            unittest.mock.patch.object(runner, "_worker", side_effect=process),
+            unittest.mock.patch.object(
+                alerts, "ping", return_value=True
+            ) as ping,
+            unittest.mock.patch.object(
+                s3_compat,
+                "upload_ledger",
+                side_effect=s3_compat.CloudError("test"),
+            ),
+        ):
+            with self.assertRaises(s3_compat.CloudError):
+                runner.run(
+                    self.root,
+                    self.root,
+                    config.Settings(min_free_bytes=0),
+                    feed,
+                    worker.Request(),
+                )
+        self.assertEqual(catalog.rebuild(self.root)["runs"], 0)
+        self.assertEqual(
+            ping.call_args_list,
+            [
+                unittest.mock.call("synthetic", "start"),
+                unittest.mock.call("synthetic", "fail"),
+            ],
+        )
 
 
 class CloudPublicationTest(unittest.TestCase):
