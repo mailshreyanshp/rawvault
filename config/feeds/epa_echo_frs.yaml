@@ -9,11 +9,20 @@ min_bytes: 1048576
 max_bytes: 734003200
 freshness_hours: 192
 license: EPA federal publication with mixed-source component rights
+license_id: US-Gov-Public-Domain-17USC105
+attribution_text: >-
+  Source: U.S. Environmental Protection Agency, ECHO and FRS.
+  https://edg.epa.gov/epa_data_license.html
+  https://www.epa.gov/web-policies-and-procedures/epa-disclaimers
+restricted_fields_note: >-
+  EPA has not assessed ECHO data quality before November 2000. Obtain separate
+  permission for non-EPA third-party items identified in dataset metadata.
 license_review_required: false
 pii_classification: review_required
 caveats:
   - ECHO and FRS incorporate records from federal and state data systems.
-  - Review redistribution rights and environmental data caveats before reuse.
+  - ECHO data quality before November 2000 has not been assessed.
+  - Check dataset metadata for third-party material and obtain any required permission before reuse.
 primary_keys: [REGISTRY_ID]
 options:
   echo_exporter_max_bytes: 734003200

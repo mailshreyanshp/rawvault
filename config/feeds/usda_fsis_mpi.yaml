@@ -1,0 +1,23 @@
+feed_id: usda_fsis_mpi
+pattern: direct_file
+group: lightweight
+tags: [speculative, latent_value]
+enabled: false
+cadence: [daily]
+discovery_url: https://www.fsis.usda.gov/inspection/establishments/meat-poultry-and-egg-product-inspection-directory
+allowed_hosts: [www.fsis.usda.gov]
+api_authorized: USDA FSIS publishes the MPI API and inactive CSV for public download.
+probe_head: true
+freshness_hours: 72
+min_bytes: 64
+max_bytes: 67108864
+license: U.S. Government work (USDA FSIS public-domain policy)
+license_id: US-Gov-Public-Domain-17USC105
+pii_classification: business_address_phone_check_sole_prop
+primary_keys: [establishment_number, establishment_id]
+caveats:
+  - The Inactive MPI Directory is a rolling three-year window.
+  - Sole proprietorship business addresses and telephone numbers may identify individuals. Keep raw private.
+  - Scheduling requires successful scoped access on the GitHub runner.
+options:
+  active_url: https://www.fsis.usda.gov/fsis/api/establishments/mpi

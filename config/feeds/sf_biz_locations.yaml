@@ -1,0 +1,21 @@
+feed_id: sf_biz_locations
+pattern: direct_file
+group: lightweight
+tags: [speculative, latent_value]
+cadence: [daily]
+discovery_url: https://data.sf.gov/api/views/g8m3-pdis.json
+allowed_hosts: [data.sf.gov]
+api_authorized: DataSF publishes this Socrata metadata and bulk export.
+freshness_hours: 48
+min_bytes: 64
+max_bytes: 268435456
+license: Open Data Commons Public Domain Dedication and License 1.0
+license_id: PDDL-1.0
+pii_classification: contains_public_register_personal_names
+restricted_fields_note: Keep ownership_name and mailing_address_1 private.
+primary_keys: [uniqueid]
+caveats:
+  - Keep raw snapshots private because ownership and mailing addresses can identify individuals.
+  - The July 6, 2026 Prop M schema changed NAICS to the self-reported code and deprecated description fields.
+options:
+  export_url: https://data.sf.gov/api/v3/views/g8m3-pdis/export.csv

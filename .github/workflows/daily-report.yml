@@ -45,6 +45,8 @@ jobs:
           uv run --no-sync rawvault rebuild-catalog
       - name: Build metadata-only dashboard
         id: dashboard
+        env:
+          GIE_API_KEY: ${{ secrets.GIE_API_KEY != '' && 'configured' || '' }}
         run: uv run --no-sync rawvault build-status-page
       - name: Select dashboard destination
         id: destination

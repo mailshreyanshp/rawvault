@@ -1,0 +1,25 @@
+feed_id: uk_neso_tec
+pattern: direct_file
+group: lightweight
+tags: [speculative, latent_value]
+cadence: [monthly]
+discovery_url: https://api.neso.energy/api/3/action/datapackage_show?id=transmission-entry-capacity-tec-register
+allowed_hosts:
+  - api.neso.energy
+  - 83025b28472d6aa2bf5ae59f3724aa78.eu.r2.cloudflarestorage.com
+api_authorized: NESO publishes its CKAN metadata API and bulk CSV for reuse.
+rate_per_second: 1.0
+freshness_hours: 240
+min_bytes: 64
+max_bytes: 33554432
+license: NESO Open Data Licence v1.0
+attribution_text: Supported by National Energy SO Open Data
+pii_classification: public_infrastructure_project_metadata
+caveats:
+  - Supported by National Energy SO Open Data
+  - Archive CKAN publication revisions without querying DataStore.
+  - The current CSV labels the Unique Project Identifier as Project ID.
+primary_keys: [Project Number, Unique Project Identifier]
+options:
+  resource_id: 17becbab-e3e8-473f-b303-3806f43a6a10
+  fallback_url: https://api.neso.energy/api/3/action/resource_show?id=17becbab-e3e8-473f-b303-3806f43a6a10

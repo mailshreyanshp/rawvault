@@ -2,6 +2,11 @@ name: Endpoint audit
 
 "on":
   workflow_dispatch:
+    inputs:
+      probe_exports:
+        description: Check public export headers, including the held ABC ZIP
+        type: boolean
+        default: false
   schedule:
     - cron: "47 6 * * 2"
 
@@ -30,13 +35,32 @@ jobs:
           enable-cache: false
       - name: Run the scoped endpoint audit
         shell: bash
+        env:
+          GIE_API_KEY: ${{ secrets.GIE_API_KEY }}
         run: |
+          uv run --locked rawvault list-feeds --format json | jq -c \
+            '{speculative: ([.[] | select(.tags | index("speculative"))] | length), total: length}'
           status=0
-          uv run --locked rawvault check-connections --format json \
+          uv run --locked --no-sync rawvault check-connections --format json \
             > endpoint-audit.json || status=$?
           jq -e 'type == "array" and length > 0' endpoint-audit.json >/dev/null
           jq . endpoint-audit.json
           exit "$status"
+      - name: Probe public export headers
+        if: ${{ !cancelled() && inputs.probe_exports }}
+        shell: bash
+        run: |
+          while read -r feed url; do
+            status=$(curl --proto '=https' --silent --show-error --max-time 20 \
+              --head -A 'rawvault/0.1 (public-record archival crawler)' \
+              --output /dev/null --write-out '%{http_code}' "$url") || status=000
+            printf '%s HEAD %s %s\n' "$feed" "$status" "$url"
+          done <<'EXPORTS'
+          ca_abc_liquor https://www.abc.ca.gov/wp-content/uploads/DailyExport-CSV.zip
+          usda_fsis_mpi https://www.fsis.usda.gov/fsis/api/establishments/mpi
+          sf_biz_locations https://data.sf.gov/api/v3/views/g8m3-pdis/export.csv
+          denver_biz_lic https://data.colorado.gov/api/v3/views/s9wt-dsfz/export.csv
+          EXPORTS
       - name: Preserve sanitized audit evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -59,7 +83,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           AUDIT_BRANCH: ${{ github.event.repository.default_branch }}
-          ALERT_EXCLUDED_FEEDS: fcc_uls,${{ vars.RAWVAULT_ALERT_EXCLUDED_FEEDS }}
+          ALERT_EXCLUDED_FEEDS: fcc_uls,usda_fsis_mpi,${{ vars.RAWVAULT_ALERT_EXCLUDED_FEEDS }}
           NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
           NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
           PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}

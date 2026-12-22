@@ -1,0 +1,24 @@
+feed_id: gie_agsi_alsi
+pattern: paginated_api
+group: lightweight
+tags: [speculative, latent_value]
+enabled: false
+enabled_with_env: GIE_API_KEY
+optional_env_vars: [GIE_API_KEY]
+cadence: [monthly]
+discovery_url: https://agsi.gie.eu/api
+allowed_hosts: [agsi.gie.eu, alsi.gie.eu]
+api_authorized: GIE offers registered public API access to AGSI and ALSI.
+freshness_hours: 72
+rate_per_second: 0.5
+min_bytes: 64
+max_bytes: 4194304
+license: GIE transparency data reuse with source attribution
+attribution_text: "Source: GIE (Gas Infrastructure Europe) AGSI/ALSI"
+pii_classification: infrastructure_aggregate_data
+caveats:
+  - "Source: GIE (Gas Infrastructure Europe) AGSI/ALSI"
+  - Revisit the trailing 30 gas days to capture operator revisions.
+  - Outage notices belong to GIE IIP urgent market messages and are outside this feed.
+options:
+  alsi_url: https://alsi.gie.eu/api

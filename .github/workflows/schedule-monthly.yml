@@ -28,6 +28,8 @@ jobs:
       - name: Plan enabled, cleared feeds
         id: matrix
         shell: bash
+        env:
+          GIE_API_KEY: ${{ secrets.GIE_API_KEY != '' && 'configured' || '' }}
         run: |
           feeds="$(uv run --no-sync rawvault list-feeds --format json \
             --enabled-only --cadence monthly | jq -c \
@@ -57,6 +59,7 @@ jobs:
       VAULT_MIRROR_ENDPOINT: ${{ secrets.VAULT_MIRROR_ENDPOINT }}
       DATA_GOV_SG_API_KEY: ${{ matrix.feed_id == 'sg_acra_col2' && secrets.DATA_GOV_SG_API_KEY || '' }}
       SG_API_KEY: ${{ matrix.feed_id == 'sg_acra_col2' && secrets.SG_API_KEY || '' }}
+      GIE_API_KEY: ${{ matrix.feed_id == 'gie_agsi_alsi' && secrets.GIE_API_KEY || '' }}
       HEALTHCHECKS_PING_URL: ${{ secrets[format('HEALTHCHECKS_{0}_PING_URL', matrix.feed_id)] || secrets.HEALTHCHECKS_PING_URL }}
       NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
       NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}

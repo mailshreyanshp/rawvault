@@ -64,6 +64,8 @@ name: Ingest feed
         required: false
       SG_API_KEY:
         required: false
+      GIE_API_KEY:
+        required: false
       HEALTHCHECKS_PING_URL:
         required: false
       NTFY_TOPIC_URL:
@@ -117,6 +119,7 @@ jobs:
           VAULT_CLOUD_SECRET_ACCESS_KEY: ${{ secrets.VAULT_CLOUD_SECRET_ACCESS_KEY }}
           VAULT_CLOUD_ENDPOINT: ${{ secrets.VAULT_CLOUD_ENDPOINT }}
           DATA_GOV_SG_API_KEY: ${{ inputs.feed == 'sg_acra_col2' && (secrets.SG_API_KEY || secrets.DATA_GOV_SG_API_KEY) || '' }}
+          GIE_API_KEY: ${{ inputs.feed == 'gie_agsi_alsi' && secrets.GIE_API_KEY || '' }}
           HEALTHCHECKS_PING_URL: ${{ secrets[format('HEALTHCHECKS_{0}_PING_URL', inputs.feed)] || secrets.HEALTHCHECKS_PING_URL }}
         run: |
           if [[ "$VAULT_STORAGE_MODE" != s3_compat ]]; then

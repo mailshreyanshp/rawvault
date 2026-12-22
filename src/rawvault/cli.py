@@ -98,20 +98,23 @@ def list_feeds(
         {
             "feed_id": feed.feed_id,
             "tier": feed.tier,
+            "tags": feed.tags,
             "cadence": feed.cadence,
             "pattern": feed.pattern,
-            "enabled": feed.enabled,
+            "enabled": feed.is_enabled(os.environ),
             "license_review_required": feed.license_review_required,
         }
         for feed in feeds.values()
-        if (not enabled_only or feed.enabled)
+        if (not enabled_only or feed.is_enabled(os.environ))
         and (cadence is None or cadence in feed.cadence)
     ]
     if format == "json":
         _json(rows)
     elif format == "text":
         for row in rows:
-            typer.echo(f"{row['feed_id']}\t{row['pattern']}\t{row['tier']}")
+            tags = ",".join(cast(tuple[str, ...], row["tags"]))
+            columns = f"{row['feed_id']}\t{row['pattern']}\t{row['tier']}"
+            typer.echo(f"{columns}\t{tags}" if tags else columns)
     else:
         raise typer.BadParameter("format must be text or json")
 
@@ -153,6 +156,14 @@ def check_connections(
     failed = False
     for declaration in feeds.values():
         if feed is not None and declaration.feed_id != feed:
+            continue
+        if declaration.enabled_with_env and not declaration.is_enabled(
+            os.environ
+        ):
+            if feed is not None:
+                raise typer.BadParameter(
+                    "feed requires a configured credential"
+                )
             continue
         for cadence in declaration.cadence or ("daily",):
             outcome = rawvault.runner.audit(
@@ -208,11 +219,15 @@ def run(
     for declaration in feeds.values():
         selected = declaration.feed_id == feed or (
             feed is None
-            and declaration.enabled
+            and declaration.is_enabled(os.environ)
             and cadence in declaration.cadence
         )
         if not selected:
             continue
+        if declaration.enabled_with_env and not declaration.is_enabled(
+            os.environ
+        ):
+            raise typer.BadParameter("feed requires a configured credential")
         event = rawvault.runner.run(root, vault, settings, declaration, request)
         _json(
             {
@@ -285,10 +300,14 @@ def build_status_page(
     if not catalog.is_file():
         rawvault.catalog.rebuild(vault)
     destination = output if output is not None else root / "status_site"
+    feeds = {
+        name: feed.model_copy(update={"enabled": feed.is_enabled(os.environ)})
+        for name, feed in rawvault.config.load_feeds(root).items()
+    }
     rawvault.dashboard.build(
         catalog,
         destination,
-        rawvault.config.load_feeds(root),
+        feeds,
         settings.status_size_swing_pct,
     )
     _json({"files": ["index.html", "status.json"]})

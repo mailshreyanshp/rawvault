@@ -92,6 +92,42 @@ catalog is a link asset with no rows and points to public ZIP directories.
 Those directories have no verified key contract.
 [api.data.gov developer manual](https://api.data.gov/docs/developer-manual/) · [FCC ULS catalog](https://opendata.fcc.gov/Wireless/FCC-Universal-Licensing-System-ULS-/x28i-i4z4/about_data)
 
+## Speculative feeds
+
+- NESO is checked at 04:43 UTC daily. CKAN `datapackage_show` identifies the
+  current CSV in the resource's `path` field. `resource_show` provides the
+  `url` fallback. The feed starts from `api.neso.energy` and follows only
+  the observed export CDN allowlist. The current CSV labels the unique
+  identifier as `Project ID`. Attribution is “Supported by National Energy
+  SO Open Data.” [NESO licence](https://www.neso.energy/data-portal/neso-open-licence)
+- FSIS publishes both directories weekly. Inactive records leave the
+  public directory after three years. The active JSON and the inactive CSV
+  are separate resources. The scoped directory request returned HTTP 403 on
+  `robots.txt` locally, so ingestion is paused and the audit still reports
+  reachability. Business addresses and telephone numbers may identify sole
+  proprietors. [FSIS announcement](https://content.govdelivery.com/accounts/USFSIS/bulletins/421ed67)
+- San Francisco checks `rowsUpdatedAt` every six hours. Denver checks it
+  daily. Each archives the full CSV when the publisher's row timestamp or
+  export URL changes. The DataSF July 6, 2026 Prop M change dropped NAICS
+  descriptions and retained the self-reported code. Colorado's Denver
+  dataset is Public Domain and a BFN can cover multiple license locations.
+  Both snapshots can include addresses that identify individuals.
+  [San Francisco dataset](https://data.sf.gov/Economy-and-Community/Registered-Business-Locations-San-Francisco/g8m3-pdis) · [Denver dataset](https://data.colorado.gov/Business/Active-Business-Licenses-Denver/s9wt-dsfz/data)
+- GIE uses the `x-key` HTTP header and the current API's `from` and `to`
+  gas-day parameters. The adapter caps pagination, checks that returned gas
+  days fall inside the requested window, and excludes IIP outage notices.
+  Attribution is “Source: GIE (Gas Infrastructure Europe) AGSI/ALSI.”
+  The 04:43 UTC plan includes GIE once `GIE_API_KEY` exists. The planner
+  receives a presence flag. Only the GIE worker receives the key.
+  [GIE API manual](https://www.gie.eu/transparency-platform/GIE_API_documentation_v007.pdf) · [GIE IIP scope](https://elsa.gie.eu/)
+- California ABC and NLR AFDC remain on the hold list. The California ABC
+  report links to `https://www.abc.ca.gov/wp-content/uploads/DailyExport-CSV.zip`.
+  The manual endpoint audit can inspect its response headers without fetching
+  the ZIP. The old NLR `terms.html` URL returned HTTP 404. The current NLR
+  terms say the covered data and code “may be used for any purpose whatsoever”
+  and prohibit using the provider names to endorse the downstream user.
+  [California ABC licensing reports](https://www.abc.ca.gov/licensing/licensing-reports/) · [NLR Developer Network terms](https://developer.nlr.gov/terms/)
+
 ## Operational expectations
 
 - GitHub schedules use UTC and can run late or be skipped under hosted load.

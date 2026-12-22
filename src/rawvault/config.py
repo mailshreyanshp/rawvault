@@ -101,8 +101,13 @@ class FeedConfig(pydantic.BaseModel):
 
     feed_id: FeedId
     pattern: FeedPattern
-    tier: Literal["lightweight", "heavy"] = "lightweight"
+    tier: Literal["lightweight", "heavy"] = pydantic.Field(
+        default="lightweight",
+        validation_alias=pydantic.AliasChoices("tier", "group"),
+    )
+    tags: tuple[str, ...] = ()
     enabled: bool = True
+    enabled_with_env: str | None = None
     cadence: tuple[Cadence, ...] = ("daily",)
     discovery_url: str
     allowed_hosts: tuple[str, ...] = ()
@@ -121,6 +126,9 @@ class FeedConfig(pydantic.BaseModel):
     allow_keyless_fallback: bool = False
     freshness_hours: PositiveInt = 24
     license: Annotated[str, pydantic.Field(min_length=1)]
+    license_id: str | None = None
+    attribution_text: str = ""
+    restricted_fields_note: str = ""
     license_review_required: bool = False
     pii_classification: str = "unspecified"
     caveats: tuple[str, ...] = ()
@@ -133,6 +141,7 @@ class FeedConfig(pydantic.BaseModel):
 
     @pydantic.field_validator(
         "cadence",
+        "tags",
         "allowed_hosts",
         "allowed_host_suffixes",
         "caveats",
@@ -165,7 +174,7 @@ class FeedConfig(pydantic.BaseModel):
         ):
             raise ValueError("discovery_url must be an in-scope HTTPS URL")
         requires_authorization = not self.respect_robots or (
-            self.enabled
+            (self.enabled or self.enabled_with_env is not None)
             and self.pattern in {"multi_step_download", "paginated_api"}
         )
         if requires_authorization and not self.api_authorized.strip():
@@ -177,6 +186,12 @@ class FeedConfig(pydantic.BaseModel):
         ):
             raise ValueError("min_bytes must be no larger than max_bytes")
         env_names = self.required_env_vars + self.optional_env_vars
+        if self.enabled_with_env is not None and (
+            self.enabled or self.enabled_with_env not in self.optional_env_vars
+        ):
+            raise ValueError(
+                "credential gating requires a disabled optional key"
+            )
         if len(set(env_names)) != len(env_names):
             raise ValueError("duplicate worker environment name")
         for name in env_names:
@@ -202,6 +217,12 @@ class FeedConfig(pydantic.BaseModel):
             raise ValueError("schedule contains a duplicate cadence")
         object.__setattr__(self, "options", _freeze(self.options))
         return self
+
+    def is_enabled(self, env: collections.abc.Mapping[str, str]) -> bool:
+        """Check schedule eligibility without exposing a credential value."""
+        return self.enabled or bool(
+            self.enabled_with_env and env.get(self.enabled_with_env)
+        )
 
     def allows_host(self, hostname: str) -> bool:
         """Return whether a normalized hostname is within the feed scope."""
