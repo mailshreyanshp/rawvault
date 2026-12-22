@@ -35,7 +35,7 @@ _DENIED_PREFIXES = (
     "R2_",
     "B2_",
     "CLOUDFLARE_",
-    "HEALTHCHECKS_",
+    *rawvault.alerts.ALERT_ENV_PREFIXES,
     "GITHUB_",
     "GH_",
     "ACTIONS_",
@@ -265,6 +265,7 @@ def run(
                 pii_classification=feed.pii_classification or "",
                 license_review_required=feed.license_review_required,
                 error=outcome.error,
+                workflow_run_url=rawvault.alerts.current_actions_url(),
             )
             saved = _ledger_observations(event, state)
             published = bool(saved) or event.status != "ok"
@@ -279,7 +280,11 @@ def run(
                 rawvault.ledger.append(vault, durable)
                 rawvault.catalog.rebuild(vault)
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
-            ping_ok = rawvault.alerts.ping(feed.feed_id, "fail")
+            ping_ok = rawvault.alerts.ping(
+                feed.feed_id,
+                "fail",
+                f"Controller error: {type(error).__name__}",
+            )
             with contextlib.suppress(OSError):
                 rawvault.alerts.report(
                     vault,
@@ -293,8 +298,15 @@ def run(
                     },
                 )
             raise
+        failed = sum(item.status == "failed" for item in observations)
+        quarantined = sum(item.status == "quarantined" for item in observations)
+        diagnostic = (
+            outcome.error or f"Failed: {failed}; quarantined: {quarantined}"
+        )
         ping_ok = rawvault.alerts.ping(
-            feed.feed_id, "success" if event.status == "ok" else "fail"
+            feed.feed_id,
+            "success" if event.status == "ok" else "fail",
+            diagnostic,
         )
         rawvault.alerts.report(
             vault,

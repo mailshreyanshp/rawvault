@@ -291,7 +291,9 @@ class PersistenceTest(unittest.TestCase):
             ping.call_args_list,
             [
                 unittest.mock.call("synthetic", "start"),
-                unittest.mock.call("synthetic", "fail"),
+                unittest.mock.call(
+                    "synthetic", "fail", "Controller error: CloudError"
+                ),
             ],
         )
 

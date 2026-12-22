@@ -66,6 +66,14 @@ name: Ingest feed
         required: false
       HEALTHCHECKS_PING_URL:
         required: false
+      NTFY_TOPIC_URL:
+        required: false
+      NTFY_TOKEN:
+        required: false
+      PUSHOVER_USER_KEY:
+        required: false
+      PUSHOVER_APP_TOKEN:
+        required: false
 
 permissions: {}
 
@@ -84,6 +92,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        id: checkout
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
@@ -194,3 +203,23 @@ jobs:
             exit 1
           fi
           uv run --no-sync rawvault sync-cloud --cold-mirror
+      - name: Retry checkout for the failure notification
+        if: ${{ failure() && steps.checkout.outcome == 'failure' }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Send urgent ingest failure alert
+        if: ${{ failure() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          FEED: ${{ inputs.feed }}
+          NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+        run: |
+          if [[ -n "$NTFY_TOPIC_URL" || ( -n "$PUSHOVER_USER_KEY" && -n "$PUSHOVER_APP_TOKEN" ) ]]; then
+            bash scripts/send-alert.sh ingest --feed "$FEED" \
+              --report "$RUNNER_TEMP/rawvault-event.json"
+          fi

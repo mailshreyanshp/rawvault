@@ -19,5 +19,6 @@ zip_ratio_cap: 200.0
 max_expanded_bytes: 17179869184
 anomaly_min_ratio: 0.35
 anomaly_min_samples: 3
+status_size_swing_pct: 20.0
 staging_retention_hours: 24
 quarantine_retention_hours: 720

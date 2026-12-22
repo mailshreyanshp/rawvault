@@ -36,6 +36,12 @@ class WorkerIsolationTest(unittest.TestCase):
             "VAULT_CLOUD_SECRET_ACCESS_KEY": "fake",
             "CLOUDFLARE_API_TOKEN": "fake",
             "HEALTHCHECKS_PING_URL": "fake",
+            "NTFY_TOPIC_URL": "fake",
+            "NTFY_TOKEN": "fake",
+            "PUSHOVER_USER_KEY": "fake",
+            "PUSHOVER_APP_TOKEN": "fake",
+            "TELEGRAM_BOT_TOKEN": "fake",
+            "TELEGRAM_CHAT_ID": "fake",
             "GITHUB_TOKEN": "fake",
             "SIBLING_FEED_KEY": "fake",
             "CURRENT_FEED_KEY": "synthetic",
@@ -44,7 +50,14 @@ class WorkerIsolationTest(unittest.TestCase):
         command = "import json,os;print(json.dumps(dict(os.environ)))"
         with tempfile.TemporaryDirectory() as directory:
             stage = pathlib.Path(directory)
-            env = rawvault.runner.worker_environment(original, _feed(), stage)
+            feed = _feed().model_copy(
+                update={
+                    "optional_env_vars": tuple(
+                        key for key in original if key != "SIBLING_FEED_KEY"
+                    ),
+                }
+            )
+            env = rawvault.runner.worker_environment(original, feed, stage)
             result = subprocess.run(
                 [sys.executable, "-I", "-c", command],
                 env=env,

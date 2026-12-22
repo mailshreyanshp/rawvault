@@ -80,6 +80,17 @@ class RunEvent(pydantic.BaseModel):
     caveats: tuple[str, ...] = ()
     pii_classification: str = ""
     license_review_required: bool = False
+    workflow_run_url: str | None = None
+
+    @pydantic.model_serializer(mode="wrap")
+    def serialize(
+        self, handler: pydantic.SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        """Preserve canonical bytes of events written before Actions links."""
+        payload = cast(dict[str, object], handler(self))
+        if self.workflow_run_url is None:
+            payload.pop("workflow_run_url", None)
+        return payload
 
     @pydantic.model_validator(mode="after")
     def check_times(self) -> "RunEvent":

@@ -58,3 +58,7 @@ jobs:
       DATA_GOV_SG_API_KEY: ${{ matrix.feed_id == 'sg_acra_col2' && secrets.DATA_GOV_SG_API_KEY || '' }}
       SG_API_KEY: ${{ matrix.feed_id == 'sg_acra_col2' && secrets.SG_API_KEY || '' }}
       HEALTHCHECKS_PING_URL: ${{ secrets[format('HEALTHCHECKS_{0}_PING_URL', matrix.feed_id)] || secrets.HEALTHCHECKS_PING_URL }}
+      NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+      NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+      PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+      PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}

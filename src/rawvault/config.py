@@ -29,9 +29,12 @@ _RESERVED_ENV_PREFIXES = (
     "CLOUDFLARE_",
     "GH_",
     "HEALTHCHECKS_",
+    "NTFY_",
+    "PUSHOVER_",
     "PYTHON",
     "R2_",
     "RCLONE_",
+    "TELEGRAM_",
     "RAWVAULT_",
     "VAULT_",
 )
@@ -72,6 +75,7 @@ class Settings(pydantic.BaseModel):
     max_expanded_bytes: PositiveInt = 17_179_869_184
     anomaly_min_ratio: Annotated[float, pydantic.Field(gt=0, le=1)] = 0.35
     anomaly_min_samples: PositiveInt = 3
+    status_size_swing_pct: PositiveFloat = 20.0
     staging_retention_hours: PositiveInt = 24
     quarantine_retention_hours: PositiveInt = 720
 

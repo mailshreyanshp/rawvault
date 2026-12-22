@@ -13,6 +13,7 @@ import typer
 
 import rawvault.catalog
 import rawvault.config
+import rawvault.dashboard
 import rawvault.ledger
 import rawvault.net
 import rawvault.registry
@@ -271,6 +272,26 @@ def status(ctx: typer.Context) -> None:
     _, vault, _ = _settings(ctx)
     counts = rawvault.catalog.rebuild(vault)
     _json({**counts, "freshness": rawvault.catalog.freshness(vault)})
+
+
+@app.command("build-status-page")
+def build_status_page(
+    ctx: typer.Context,
+    output: Annotated[pathlib.Path | None, typer.Option()] = None,
+) -> None:
+    """Generate a metadata-only dashboard from the local archive catalog."""
+    root, vault, settings = _settings(ctx)
+    catalog = vault / "catalog.db"
+    if not catalog.is_file():
+        rawvault.catalog.rebuild(vault)
+    destination = output if output is not None else root / "status_site"
+    rawvault.dashboard.build(
+        catalog,
+        destination,
+        rawvault.config.load_feeds(root),
+        settings.status_size_swing_pct,
+    )
+    _json({"files": ["index.html", "status.json"]})
 
 
 @app.command("sync-cloud")

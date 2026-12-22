@@ -16,9 +16,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        id: checkout
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
@@ -43,6 +45,45 @@ jobs:
           path: endpoint-audit.json
           retention-days: 30
           if-no-files-found: warn
+      - name: Retry checkout for the failure notification
+        if: ${{ failure() && steps.checkout.outcome == 'failure' && github.ref_name == github.event.repository.default_branch }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Alert on newly broken endpoints
+        if: ${{ failure() && github.ref_name == github.event.repository.default_branch && github.run_attempt == '1' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AUDIT_BRANCH: ${{ github.event.repository.default_branch }}
+          ALERT_EXCLUDED_FEEDS: fcc_uls,${{ vars.RAWVAULT_ALERT_EXCLUDED_FEEDS }}
+          NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+        run: |
+          if [[ -z "$NTFY_TOPIC_URL" && ( -z "$PUSHOVER_USER_KEY" || -z "$PUSHOVER_APP_TOKEN" ) ]]; then
+            exit 0
+          fi
+          previous=$(mktemp -d "$RUNNER_TEMP/previous-audit.XXXXXX")
+          prior_report=()
+          prior_ids=$(gh run list --workflow endpoint-audit.yml --branch "$AUDIT_BRANCH" \
+            --status completed --limit 5 --json databaseId --jq '.[].databaseId' 2>/dev/null) || prior_ids=''
+          while IFS= read -r run_id; do
+            if [[ ! "$run_id" =~ ^[0-9]+$ || "$run_id" == "$GITHUB_RUN_ID" ]]; then
+              continue
+            fi
+            if gh run download "$run_id" --name endpoint-audit --dir "$previous/$run_id" >/dev/null 2>&1 &&
+              jq -e 'type == "array" and length > 0' "$previous/$run_id/endpoint-audit.json" >/dev/null 2>&1; then
+              prior_report=(--previous "$previous/$run_id/endpoint-audit.json")
+              break
+            fi
+          done <<< "$prior_ids"
+          bash scripts/send-alert.sh endpoint --report endpoint-audit.json \
+            "${prior_report[@]}" --exclude "$ALERT_EXCLUDED_FEEDS"
 
   diagnose:
     needs: probe
