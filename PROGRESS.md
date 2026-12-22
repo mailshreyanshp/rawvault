@@ -17,3 +17,12 @@ The operator asked to provision the empty GitHub repository and R2 bucket during
 - Six-hour polling at 00:17, 06:17, 12:17 and 18:17 UTC covers `ca_grants_offered`, `openfda`, `uk_charity_commission` and `uk_fhrs`. See [schedule controls](docs/RUNBOOK.md#schedule-controls) for probe, backstop and ledger rules.
 - Daily polling at 04:43 UTC covers `sba_7a_504` and `sg_acra_col2` through the `monthly` profile.
 - Weekly on Sunday at 03:43 UTC has an empty matrix. EPA still requires component-license review. A direct read of FCC's robots policy found only a PiplBot restriction. The scoped hosted crawler received HTTP 403 for `robots.txt` on both cadences, so FCC is disabled for scheduling and remains in the endpoint audit. [Hosted audit](https://github.com/mailshreyanshp/rawvault/actions/runs/50970282007) · [FCC robots policy](https://data.fcc.gov/robots.txt) · [Diagnostic issue](https://github.com/mailshreyanshp/rawvault/issues/1)
+
+## License and timestamp provenance
+
+- The hosted EPA smoke wrote two exact legal documents to private R2 and
+  reused both blob keys on its second pass. Three OpenTimestamps calendars
+  issued pending receipts for both license manifests and the ledger rollup.
+  [Hosted snapshot](https://github.com/mailshreyanshp/rawvault/actions/runs/51031615985)
+- Quarterly capture, weekly proof upgrades, and optional Bitcoin
+  verification are covered in the [provenance runbook](docs/PROVENANCE.md).

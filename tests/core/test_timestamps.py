@@ -247,6 +247,7 @@ class TimestampsTest(unittest.TestCase):
             unittest.mock.patch.object(
                 timestamps, "configured_calendars", return_value=self.calendars
             ),
+            unittest.mock.patch.dict("os.environ", {}, clear=True),
         ):
             result = typer.testing.CliRunner().invoke(
                 rawvault.cli.app,
