@@ -16,6 +16,9 @@ max_bytes: 536870912
 change_warn_hours: 48
 probe_head: true
 license: Open Government Licence v3.0
+license_urls:
+  - https://ratings.food.gov.uk/terms-and-conditions
+license_allowed_hosts: [ratings.food.gov.uk]
 primary_keys: [FHRSID, LocalAuthorityBusinessID]
 pii_classification: business_addresses_with_possible_home_addresses
 caveats:

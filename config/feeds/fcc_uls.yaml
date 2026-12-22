@@ -15,6 +15,9 @@ change_warn_hours: 48
 min_bytes: 100
 max_bytes: 805306368
 license: Public Domain U.S. Government (FCC Open Data x28i-i4z4)
+license_urls:
+  - https://opendata.fcc.gov/Wireless/FCC-Universal-Licensing-System-ULS-/x28i-i4z4/about_data
+license_allowed_hosts: [opendata.fcc.gov]
 pii_classification: contains_public_register_licensee_names_and_mailing_addresses
 primary_keys: [unique_system_identifier]
 caveats:

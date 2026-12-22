@@ -13,6 +13,9 @@ change_warn_hours: 960
 min_bytes: 64
 max_bytes: 67108864
 license: Public Domain (Colorado Information Marketplace dataset)
+license_urls:
+  - https://data.colorado.gov/Business/Active-Business-Licenses-Denver/s9wt-dsfz/data
+license_allowed_hosts: [data.colorado.gov]
 attribution_text: City and County of Denver
 pii_classification: business_address_check_home_based_str
 primary_keys: [bfn]

@@ -14,6 +14,8 @@ change_warn_hours: 30
 probe_head: true
 backstop_full_fetch_hours: 168
 license: UK Open Government Licence v3.0
+license_urls: []
+license_allowed_hosts: []
 pii_classification: contains_public_register_personal_names
 caveats:
   - Public register includes personal names and may include contact details.

@@ -6,15 +6,18 @@ import os
 import pathlib
 import shutil
 import tempfile
+import uuid
 from typing import Annotated, cast
 
 import filelock
 import typer
 
+import rawvault.alerts
 import rawvault.catalog
 import rawvault.config
 import rawvault.dashboard
 import rawvault.ledger
+import rawvault.license_snapshots
 import rawvault.net
 import rawvault.polling
 import rawvault.registry
@@ -22,8 +25,10 @@ import rawvault.runner
 import rawvault.scaffold
 import rawvault.storage.base
 import rawvault.storage.local
+import rawvault.storage.provenance
 import rawvault.storage.replication
 import rawvault.storage.s3_compat
+import rawvault.timestamps
 import rawvault.worker
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
@@ -453,6 +458,10 @@ def sync_cloud(
             )
         for event in _ledger_paths(vault):
             rawvault.storage.s3_compat.upload_ledger(mirror, vault, event)
+        _copy_provenance(
+            rawvault.storage.provenance.Store(vault, cloud),
+            rawvault.storage.provenance.Store(vault, mirror),
+        )
         return
     rawvault.catalog.rebuild(vault)
     for digest, size in rawvault.catalog.blobs(vault):
@@ -461,6 +470,40 @@ def sync_cloud(
             cloud.put_file(vault / key, digest, size)
     for event in _ledger_paths(vault):
         rawvault.storage.s3_compat.upload_ledger(cloud, vault, event)
+    _copy_provenance(
+        rawvault.storage.provenance.Store(vault),
+        rawvault.storage.provenance.Store(vault, cloud),
+    )
+
+
+def _copy_provenance(
+    source: rawvault.storage.provenance.Store,
+    destination: rawvault.storage.provenance.Store,
+) -> None:
+    for prefix in rawvault.storage.provenance.PREFIXES:
+        for key in source.keys(prefix):
+            if prefix == "provenance/licenses/":
+                snapshot = rawvault.license_snapshots.read_snapshot(source, key)
+                if snapshot.raw_sha256 and snapshot.blob_key:
+                    if snapshot.blob_key != rawvault.storage.base.blob_key(
+                        snapshot.raw_sha256
+                    ):
+                        raise ValueError("License snapshot blob key mismatch")
+                    if source.cloud is not None and destination.cloud:
+                        rawvault.storage.replication.replicate(
+                            source.cloud,
+                            destination.cloud,
+                            source.root,
+                            snapshot.raw_sha256,
+                            snapshot.byte_size,
+                        )
+                    elif destination.cloud is not None:
+                        destination.cloud.put_file(
+                            source.root / snapshot.blob_key,
+                            snapshot.raw_sha256,
+                            snapshot.byte_size,
+                        )
+            destination.put_provenance_record(key, source.read(key))
 
 
 def _ledger_paths(vault: pathlib.Path) -> list[pathlib.Path]:
@@ -512,6 +555,219 @@ def export_scd2_spec(ctx: typer.Context) -> None:
             for feed in feeds.values()
         ]
     )
+
+
+@app.command("snapshot-licenses")
+def snapshot_licenses(
+    ctx: typer.Context,
+    feed: Annotated[str | None, typer.Option()] = None,
+    dry_run: Annotated[bool, typer.Option()] = False,
+    require_cloud: Annotated[bool, typer.Option()] = False,
+    no_anchor: Annotated[bool, typer.Option()] = False,
+) -> None:
+    """Capture publisher legal pages and optionally stamp their manifest."""
+    root, vault, settings = _settings(ctx)
+    store = rawvault.storage.provenance.open_store(
+        vault, settings, require_cloud=require_cloud
+    )
+    feeds = rawvault.config.load_feeds(root)
+    if feed is not None and feed not in feeds:
+        raise ValueError("Unknown feed identifier")
+    selected = tuple(feeds.values()) if feed is None else (feeds[feed],)
+    if not dry_run:
+        rawvault.alerts.ping("licenses", "start")
+    ok = False
+    try:
+        rows, failed = rawvault.license_snapshots.capture(
+            store, selected, settings, dry_run=dry_run
+        )
+        for key, row in rows:
+            _json(
+                {
+                    "feed_id": row.feed_id,
+                    "http_status": row.http_status,
+                    "change_status": row.change_status,
+                    "bytes": row.byte_size,
+                    "raw_sha256_prefix": (row.raw_sha256 or "")[:12],
+                    "blob_key": row.blob_key,
+                    "provenance_key": key,
+                    "error": row.error,
+                }
+            )
+        summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary and not dry_run:
+            with pathlib.Path(summary).open("a", encoding="utf-8") as report:
+                for _, row in rows:
+                    if row.change_status == "content_changed":
+                        url = row.url.replace("`", "%60")
+                        report.write(
+                            f"- License wording changed for `{row.feed_id}` "
+                            f"at `{url}`.\n"
+                        )
+        if rows and not dry_run and not no_anchor:
+            entries = rawvault.timestamps.license_entries(
+                store, [key for key, _ in rows]
+            )
+            _, status = rawvault.timestamps.stamp(
+                store,
+                rawvault.timestamps.configured_calendars(settings),
+                "licenses",
+                entries=entries,
+            )
+            if status is not None:
+                _timestamp_summary(status)
+                failed |= status.status == "stamp_failed"
+        if failed:
+            raise ValueError("License provenance run reported failures")
+        ok = True
+    finally:
+        if not dry_run:
+            rawvault.alerts.ping(
+                "licenses", "success" if ok else "fail", "License provenance"
+            )
+
+
+def _timestamp_summary(status: rawvault.timestamps.Status) -> None:
+    _json(
+        {
+            "manifest_key": status.manifest_key,
+            "manifest_sha256_prefix": status.manifest_sha256[:12],
+            "status": status.status,
+            "calendars_succeeded": [
+                rawvault.config.provenance_host(url)
+                for url in status.calendars_succeeded
+            ],
+            "ots_objects": [
+                {
+                    "key": proof.key,
+                    "bytes": proof.byte_size,
+                    "sha256_prefix": proof.sha256[:12],
+                }
+                for proof in status.receipts
+            ],
+            "bitcoin_block_height": status.bitcoin_block_height,
+            "errors": status.errors,
+        }
+    )
+
+
+@app.command("stamp-timestamps")
+def stamp_timestamps(
+    ctx: typer.Context,
+    scope: Annotated[rawvault.timestamps.Scope, typer.Option()],
+    file: Annotated[pathlib.Path | None, typer.Option()] = None,
+    digest_sha256: Annotated[str | None, typer.Option()] = None,
+    record_id: Annotated[str | None, typer.Option()] = None,
+    category: Annotated[str | None, typer.Option()] = None,
+    dry_run: Annotated[bool, typer.Option()] = False,
+    require_cloud: Annotated[bool, typer.Option()] = False,
+) -> None:
+    """Stamp an archive rollup or a digest-only local track record."""
+    _, vault, settings = _settings(ctx)
+    store = rawvault.storage.provenance.open_store(
+        vault, settings, require_cloud=require_cloud
+    )
+    entries = None
+    if scope != "track_record" and (file or digest_sha256 or category):
+        raise ValueError(
+            "File, digest and category apply only to track records"
+        )
+    if scope == "track_record" and (
+        file is not None or digest_sha256 is not None
+    ):
+        record_id = record_id or uuid.uuid4().hex
+        entries = (
+            rawvault.timestamps.track_entry(
+                file, digest_sha256, record_id, category or "private"
+            ),
+        )
+    if scope == "track_record" and entries is None and record_id is None:
+        raise ValueError("Track record requires a file, digest or existing ID")
+    manifest, status = rawvault.timestamps.stamp(
+        store,
+        rawvault.timestamps.configured_calendars(settings),
+        scope,
+        entries=entries,
+        record_id=record_id,
+        dry_run=dry_run,
+    )
+    if status:
+        _timestamp_summary(status)
+        if status.status == "stamp_failed":
+            raise ValueError("No calendar accepted the manifest commitment")
+    elif manifest:
+        _json(
+            {
+                "manifest_key": manifest.key,
+                "manifest_sha256_prefix": manifest.sha256[:12],
+                "entry_count": manifest.entry_count,
+                "dry_run": dry_run,
+            }
+        )
+    else:
+        typer.echo("No new archive objects to stamp")
+
+
+@app.command("upgrade-timestamps")
+def upgrade_timestamps(
+    ctx: typer.Context,
+    scope: Annotated[rawvault.timestamps.ScopeFilter, typer.Option()] = "all",
+    verify_bitcoin: Annotated[bool, typer.Option()] = False,
+    dry_run: Annotated[bool, typer.Option()] = False,
+    require_cloud: Annotated[bool, typer.Option()] = False,
+) -> None:
+    """Upgrade pending commitments and optionally corroborate Bitcoin blocks."""
+    _, vault, settings = _settings(ctx)
+    store = rawvault.storage.provenance.open_store(
+        vault, settings, require_cloud=require_cloud
+    )
+    source = (
+        os.environ.get("OTS_VERIFY_ESPLORA_URL") if verify_bitcoin else None
+    )
+    if verify_bitcoin and not source:
+        raise ValueError("--verify-bitcoin requires OTS_VERIFY_ESPLORA_URL")
+    results = rawvault.timestamps.upgrade(
+        store,
+        rawvault.timestamps.configured_calendars(settings),
+        scope,
+        source,
+        dry_run=dry_run,
+    )
+    for status in results:
+        _timestamp_summary(status)
+    if any(status.status == "verification_failed" for status in results):
+        if not dry_run and os.environ.get("GITHUB_ACTIONS") != "true":
+            rawvault.alerts.notify(
+                "Rawvault OpenTimestamps proof verification failed.",
+                urgent=True,
+            )
+        raise ValueError("Timestamp proof verification failed")
+    if not results:
+        typer.echo("No timestamp status changed")
+
+
+@app.command("verify-timestamps")
+def verify_timestamps(
+    ctx: typer.Context,
+    scope: Annotated[rawvault.timestamps.ScopeFilter, typer.Option()] = "all",
+    offline: Annotated[bool, typer.Option()] = False,
+) -> None:
+    """Check manifest linkage, detached proofs and optional Bitcoin headers."""
+    _, vault, settings = _settings(ctx)
+    store = rawvault.storage.provenance.open_store(
+        vault, settings, require_cloud=False
+    )
+    source = None if offline else os.environ.get("OTS_VERIFY_ESPLORA_URL")
+    results = rawvault.timestamps.verify(store, settings, scope, source)
+    for status in results:
+        _timestamp_summary(status)
+    if any(
+        status.status in {"stamp_failed", "verification_failed"}
+        for status in results
+    ):
+        raise ValueError("Timestamp chain includes an unsuccessful proof")
+    if not results:
+        typer.echo("No timestamp manifests found")
 
 
 def main() -> None:

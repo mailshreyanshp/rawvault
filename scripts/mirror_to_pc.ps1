@@ -16,7 +16,9 @@ if (-not [System.IO.Path]::IsPathFullyQualified($localPath)) {
 
 $copyArguments = @(
     'copy', '--immutable', '--checksum',
-    '--include', '/blobs/**', '--include', '/ledger/**', '--', $Remote, $localPath
+    '--include', '/blobs/**', '--include', '/ledger/**',
+    '--include', '/provenance/licenses/**',
+    '--include', '/provenance/timestamps/**', '--', $Remote, $localPath
 )
 & rclone @copyArguments
 if ($LASTEXITCODE -ne 0) {

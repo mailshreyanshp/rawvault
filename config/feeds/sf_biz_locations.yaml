@@ -13,6 +13,9 @@ change_warn_hours: 48
 min_bytes: 64
 max_bytes: 268435456
 license: Open Data Commons Public Domain Dedication and License 1.0
+license_urls:
+  - https://data.sf.gov/Economy-and-Community/Registered-Business-Locations-San-Francisco/g8m3-pdis
+license_allowed_hosts: [data.sf.gov]
 license_id: PDDL-1.0
 pii_classification: contains_public_register_personal_names
 restricted_fields_note: Keep ownership_name and mailing_address_1 private.

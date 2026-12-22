@@ -19,4 +19,5 @@ if [[ $destination != /* ]]; then
 fi
 
 rclone copy --immutable --checksum \
-    --include '/blobs/**' --include '/ledger/**' -- "$remote" "$destination"
+    --include '/blobs/**' --include '/ledger/**' \
+    --include '/provenance/licenses/**' --include '/provenance/timestamps/**' -- "$remote" "$destination"

@@ -16,6 +16,9 @@ change_warn_hours: 240
 min_bytes: 64
 max_bytes: 33554432
 license: NESO Open Data Licence v1.0
+license_urls:
+  - https://www.neso.energy/data-portal/neso-open-licence
+license_allowed_hosts: [www.neso.energy]
 attribution_text: Supported by National Energy SO Open Data
 pii_classification: public_infrastructure_project_metadata
 caveats:

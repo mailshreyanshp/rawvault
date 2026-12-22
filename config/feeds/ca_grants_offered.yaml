@@ -15,6 +15,8 @@ backstop_full_fetch_hours: 24
 min_bytes: 64
 max_bytes: 33554432
 license: Other (Public Domain)
+license_urls: []
+license_allowed_hosts: []
 pii_classification: may_contain_public_program_contact_details
 caveats:
   - The CSV has a ContactInfo field. Keep source snapshots private.

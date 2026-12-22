@@ -17,6 +17,9 @@ rate_per_second: 0.5
 min_bytes: 64
 max_bytes: 4194304
 license: GIE transparency data reuse with source attribution
+license_urls:
+  - https://www.gie.eu/transparency-platform/GIE_API_documentation_v007.pdf
+license_allowed_hosts: [www.gie.eu]
 attribution_text: "Source: GIE (Gas Infrastructure Europe) AGSI/ALSI"
 pii_classification: infrastructure_aggregate_data
 caveats:

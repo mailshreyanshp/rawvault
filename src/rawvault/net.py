@@ -492,6 +492,7 @@ class ScopedHttpClient:
         host: str,
         headers: Mapping[str, str],
         attempt: int,
+        content: bytes | None = None,
     ) -> httpx.Response:
         pace = self._pace_host(host)
         addresses = _validated_addresses(host, self._resolve)
@@ -507,6 +508,7 @@ class ScopedHttpClient:
         request = self._client.build_request(
             method,
             wire_url,
+            content=content,
             headers={
                 **headers,
                 "Host": f"[{host}]" if ":" in host else host,
@@ -542,6 +544,7 @@ class ScopedHttpClient:
         attempt: int,
         trace: bool,
         conditional: ConditionalRequest | None = None,
+        content: bytes | None = None,
     ) -> httpx.Response:
         previous_host: str | None = None
         for _ in range(self._settings.max_redirects + 1):
@@ -567,13 +570,18 @@ class ScopedHttpClient:
                     if value:
                         hop_headers[name] = value
             response = self._send(
-                method, normalized, host, hop_headers, attempt
+                method, normalized, host, hop_headers, attempt, content
             )
             if trace:
                 self.last_status = response.status_code
             if response.status_code not in _REDIRECTS:
                 return response
             with contextlib.closing(response):
+                if method == "POST":
+                    raise NetworkError(
+                        "Digest submission redirects are disabled",
+                        status=response.status_code,
+                    )
                 location = response.headers.get("Location")
                 if not location:
                     raise NetworkError(
@@ -638,15 +646,22 @@ class ScopedHttpClient:
         method: str = "GET",
         allow_created: bool = False,
         detect_key_rejection: bool = False,
+        digest: bytes | None = None,
     ) -> Iterator[httpx.Response]:
         """Open one response with conditional validators and bounded retries."""
-        if method not in {"GET", "HEAD"}:
+        if (method, digest is not None) not in {
+            ("GET", False),
+            ("HEAD", False),
+            ("POST", True),
+        } or (digest is not None and len(digest) != 32):
             raise NetworkError("Unsupported HTTP method")
         request_headers = {
             name: value
             for name, value in (headers or {}).items()
             if name.lower() not in _CONTROLLED_HEADERS
         }
+        if digest is not None:
+            request_headers["Content-Type"] = "application/octet-stream"
         for attempt in range(self._settings.max_attempts):
             self.last_hops = ()
             self.last_status = None
@@ -659,6 +674,7 @@ class ScopedHttpClient:
                     attempt=attempt,
                     trace=True,
                     conditional=conditional,
+                    content=digest,
                 )
             except NetworkError as error:
                 if (

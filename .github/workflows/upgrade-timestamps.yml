@@ -1,0 +1,65 @@
+name: Upgrade timestamps
+'on':
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rawvault-provenance
+  cancel-in-progress: false
+
+jobs:
+  provenance:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        id: checkout
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: '0.14.0'
+          python-version: '3.12'
+          enable-cache: false
+      - run: uv sync --locked --extra cloud
+      - name: Upgrade pending OpenTimestamps receipts
+        shell: bash
+        env:
+          VAULT_STORAGE_MODE: ${{ vars.VAULT_STORAGE_MODE }}
+          VAULT_CLOUD_BUCKET: ${{ vars.VAULT_CLOUD_BUCKET }}
+          VAULT_CLOUD_REGION: ${{ vars.VAULT_CLOUD_REGION || 'auto' }}
+          VAULT_CLOUD_ACCESS_KEY_ID: ${{ secrets.VAULT_CLOUD_ACCESS_KEY_ID }}
+          VAULT_CLOUD_SECRET_ACCESS_KEY: ${{ secrets.VAULT_CLOUD_SECRET_ACCESS_KEY }}
+          VAULT_CLOUD_ENDPOINT: ${{ secrets.VAULT_CLOUD_ENDPOINT }}
+          OTS_CALENDAR_URLS: ${{ secrets.OTS_CALENDAR_URLS }}
+          OTS_ALLOWED_HOSTS: ${{ vars.OTS_ALLOWED_HOSTS }}
+          OTS_VERIFY_ESPLORA_URL: ${{ secrets.OTS_VERIFY_ESPLORA_URL }}
+        run: |
+          options=(--require-cloud)
+          [[ -z "$OTS_VERIFY_ESPLORA_URL" ]] || options+=(--verify-bitcoin)
+          uv run --no-sync rawvault upgrade-timestamps "${options[@]}"
+      - name: Retry checkout for the failure notification
+        if: ${{ failure() && steps.checkout.outcome == 'failure' }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Send urgent provenance failure alert
+        if: ${{ failure() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+        run: |
+          if [[ -n "$NTFY_TOPIC_URL" || ( -n "$PUSHOVER_USER_KEY" && -n "$PUSHOVER_APP_TOKEN" ) ]]; then
+            bash scripts/send-alert.sh provenance
+          fi

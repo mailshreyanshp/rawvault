@@ -11,6 +11,8 @@ allowed_hosts: [example.org]
 respect_robots: true
 api_authorized: ""
 license: Review the publisher's license before enabling
+license_urls: []
+license_allowed_hosts: []
 change_warn_hours: 72
 pii_classification: review_required
 license_review_required: true

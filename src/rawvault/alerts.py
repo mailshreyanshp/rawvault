@@ -148,6 +148,7 @@ def notify(
     message: str,
     *,
     urgent: bool,
+    review: bool = False,
     run_url: str | None = None,
     env: Mapping[str, str] | None = None,
     transport: httpx.BaseTransport | None = None,
@@ -158,7 +159,7 @@ def notify(
     link = actions_url(run_url)
     endpoint = values.get("NTFY_TOPIC_URL", "")
     if endpoint and _https(endpoint):
-        headers = {"Priority": "5" if urgent else "2"}
+        headers = {"Priority": "5" if urgent else "4" if review else "2"}
         if urgent:
             headers["Tags"] = "rotating_light,warning"
         if link:
@@ -172,7 +173,7 @@ def notify(
             transport=transport,
         ):
             return "sent"
-    if urgent:
+    if urgent or review:
         user = values.get("PUSHOVER_USER_KEY")
         app = values.get("PUSHOVER_APP_TOKEN")
         if user and app:
@@ -184,6 +185,10 @@ def notify(
                 "retry": "300",
                 "expire": "3600",
             }
+            if review and not urgent:
+                fields["priority"] = "1"
+                fields.pop("retry")
+                fields.pop("expire")
             if link:
                 fields["url"] = link
             if _post(
@@ -335,6 +340,7 @@ def main() -> int:
         choices=(
             "ingest",
             "compact",
+            "provenance",
             "poll",
             "endpoint",
             "digest",
@@ -365,6 +371,8 @@ def main() -> int:
         message = _ingest_message(args.feed, record)
     elif args.kind == "compact":
         message = "Rawvault catalog compaction failed."
+    elif args.kind == "provenance":
+        message = "Rawvault provenance workflow failed."
     elif args.kind == "poll":
         message = "Rawvault poll planner failed."
     elif args.kind == "digest":

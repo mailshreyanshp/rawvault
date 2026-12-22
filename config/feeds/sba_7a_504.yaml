@@ -13,6 +13,8 @@ min_bytes: 1048576
 max_bytes: 629145600
 change_warn_hours: 2880
 license: U.S. Government Works
+license_urls: []
+license_allowed_hosts: []
 pii_classification: may_contain_public_borrower_information
 caveats:
   - Published quarterly, usually one month after the quarter closes.

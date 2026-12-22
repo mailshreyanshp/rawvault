@@ -181,28 +181,60 @@ class S3CompatBackend:
         except botocore.exceptions.BotoCoreError:
             raise CloudError("object retrieval transport failed") from None
 
-    def ledger_keys(self) -> tuple[str, ...]:
-        """List result ledger keys across all remote pages."""
+    def read_object(self, key: str, limit: int) -> bytes:
+        """Read one bounded object without logging provider details."""
         import botocore.exceptions
 
+        base.key_path(key)
+        try:
+            response = self._client.get_object(Bucket=self._bucket, Key=key)
+            with contextlib.closing(response["Body"]) as stream:
+                if response["ContentLength"] > limit:
+                    raise CloudError("Stored object exceeds read limit")
+                payload = stream.read(limit + 1)
+                if len(payload) != response["ContentLength"]:
+                    raise CloudError("Stored object read length differs")
+                return payload
+        except botocore.exceptions.ClientError as exc:
+            status = exc.response.get("ResponseMetadata", {}).get(
+                "HTTPStatusCode"
+            )
+            raise CloudError(f"Object read returned HTTP {status}") from None
+        except botocore.exceptions.BotoCoreError:
+            raise CloudError("Object read transport failed") from None
+
+    def keys(self, prefix: str) -> tuple[str, ...]:
+        """List validated object keys under an exact directory prefix."""
+        import botocore.exceptions
+
+        base.key_path(prefix.rstrip("/"))
+        if not prefix.endswith("/"):
+            raise CloudError("Object listing requires a directory prefix")
         keys = []
         try:
             paginator = self._client.get_paginator("list_objects_v2")
-            for page in paginator.paginate(
-                Bucket=self._bucket, Prefix="ledger/"
-            ):
+            for page in paginator.paginate(Bucket=self._bucket, Prefix=prefix):
                 for entry in page.get("Contents", ()):
                     key = entry["Key"]
-                    ledger.validate_key(key)
+                    base.key_path(key)
+                    if not key.startswith(prefix):
+                        raise CloudError("Object escaped listing prefix")
                     keys.append(key)
         except botocore.exceptions.ClientError as exc:
             status = exc.response.get("ResponseMetadata", {}).get(
                 "HTTPStatusCode"
             )
-            raise CloudError(f"ledger listing returned HTTP {status}") from None
+            raise CloudError(f"Object listing returned HTTP {status}") from None
         except botocore.exceptions.BotoCoreError:
-            raise CloudError("ledger listing transport failed") from None
+            raise CloudError("Object listing transport failed") from None
         return tuple(sorted(keys))
+
+    def ledger_keys(self) -> tuple[str, ...]:
+        """List result ledger keys across all remote pages."""
+        keys = self.keys("ledger/")
+        for key in keys:
+            ledger.validate_key(key)
+        return keys
 
 
 def from_env(prefix: str = "VAULT_CLOUD_") -> S3CompatBackend:

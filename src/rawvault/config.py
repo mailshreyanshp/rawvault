@@ -1,6 +1,7 @@
 """Parse strict settings and independently configured feed definitions."""
 
 import collections.abc
+import ipaddress
 import pathlib
 import re
 import types
@@ -29,6 +30,7 @@ _RESERVED_ENV_PREFIXES = (
     "GH_",
     "HEALTHCHECKS_",
     "NTFY_",
+    "OTS_",
     "PUSHOVER_",
     "PYTHON",
     "R2_",
@@ -44,6 +46,40 @@ _RESERVED_ENV_NAMES = frozenset(
 
 class ConfigError(ValueError):
     """Identify an invalid settings file or feed declaration."""
+
+
+def public_hostname(host: str) -> bool:
+    """Check a configured provenance hostname without performing DNS I/O."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return bool(
+            _HOST.fullmatch(host)
+            and "." in host
+            and ".." not in host
+            and not re.fullmatch(r"[0-9.]+", host)
+            and not host.endswith((".localhost", ".local", ".internal"))
+        )
+    return address.is_global and not address.is_multicast
+
+
+def provenance_host(url: str) -> str:
+    """Validate a public HTTPS URL without credentials or fragments."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = parsed.hostname or ""
+        if (
+            parsed.scheme == "https"
+            and parsed.netloc == host
+            and public_hostname(host)
+            and "#" not in url
+            and "\\" not in url
+            and not any(char.isspace() or ord(char) < 32 for char in url)
+        ):
+            return host
+    except ValueError:
+        pass
+    raise ConfigError("Provenance URL requires a public HTTPS hostname")
 
 
 class ProbePolicy(pydantic.BaseModel):
@@ -143,6 +179,8 @@ class FeedConfig(ProbePolicy):
     allow_keyless_fallback: bool = False
     license: Annotated[str, pydantic.Field(min_length=1)]
     license_id: str | None = None
+    license_urls: tuple[str, ...] = ()
+    license_allowed_hosts: tuple[str, ...] = ()
     attribution_text: str = ""
     restricted_fields_note: str = ""
     license_review_required: bool = False
@@ -160,6 +198,8 @@ class FeedConfig(ProbePolicy):
         "tags",
         "allowed_hosts",
         "allowed_host_suffixes",
+        "license_urls",
+        "license_allowed_hosts",
         "caveats",
         "primary_keys",
         "required_env_vars",
@@ -174,6 +214,18 @@ class FeedConfig(ProbePolicy):
     @pydantic.model_validator(mode="after")
     def validate_scope(self) -> Self:
         """Check network boundaries and worker credential declarations."""
+        if not all(map(public_hostname, self.license_allowed_hosts)):
+            raise ValueError("Invalid provenance hostname allowlist")
+        if len(set(self.license_urls)) != len(self.license_urls):
+            raise ValueError("Duplicate license URL")
+        for url in self.license_urls:
+            if (
+                provenance_host(url) not in self.license_allowed_hosts
+                or "?" in url
+            ):
+                raise ValueError(
+                    "License URL is outside its scope or has a query"
+                )
         if not self.allowed_hosts and not self.allowed_host_suffixes:
             raise ValueError("declare at least one allowed hostname")
         for host in self.allowed_hosts + self.allowed_host_suffixes:

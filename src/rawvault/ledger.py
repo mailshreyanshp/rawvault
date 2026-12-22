@@ -193,8 +193,12 @@ def _encode(event: RunEvent) -> bytes:
 
 def read(path: pathlib.Path, key: str) -> RunEvent:
     """Verify an event's canonical bytes and agreement with its key."""
+    return decode(path.read_bytes(), key)
+
+
+def decode(raw: bytes, key: str) -> RunEvent:
+    """Validate an exact ledger envelope supplied by a storage backend."""
     validate_key(key)
-    raw = path.read_bytes()
     try:
         event = _Record.model_validate_json(raw).event
     except pydantic.ValidationError:

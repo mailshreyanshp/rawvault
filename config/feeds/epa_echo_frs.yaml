@@ -12,6 +12,10 @@ min_bytes: 1048576
 max_bytes: 734003200
 change_warn_hours: 192
 license: EPA federal publication with mixed-source component rights
+license_urls:
+  - https://edg.epa.gov/epa_data_license.html
+  - https://www.epa.gov/web-policies-and-procedures/epa-disclaimers
+license_allowed_hosts: [edg.epa.gov, www.epa.gov]
 license_id: US-Gov-Public-Domain-17USC105
 attribution_text: >-
   Source: U.S. Environmental Protection Agency, ECHO and FRS.

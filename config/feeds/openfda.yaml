@@ -13,6 +13,9 @@ backstop_full_fetch_hours: 168
 min_bytes: 64
 max_bytes: 536870912
 license: U.S. Government works public domain under 17 U.S.C. § 105, subject to FDA terms and third-party rights.
+license_urls:
+  - https://open.fda.gov/license
+license_allowed_hosts: [open.fda.gov]
 caveats:
   - Excludes drug/event by default. Review FDA data terms and product-specific redistribution constraints.
   - The data may be revised and is not for clinical decisions.

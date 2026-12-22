@@ -21,6 +21,9 @@ min_bytes: 32
 max_bytes: 536870912
 change_warn_hours: 960
 license: Singapore Open Data Licence
+license_urls:
+  - https://data.gov.sg/open-data-licence
+license_allowed_hosts: [data.gov.sg]
 primary_keys: [uen]
 pii_classification: public_register_entity_names_and_registered_addresses
 caveats:
