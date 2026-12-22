@@ -74,6 +74,9 @@ def _worker(
         request.model_dump_json(), encoding="utf-8"
     )
     env = worker_environment(os.environ, feed, staging)
+    timeout = settings.worker_timeout
+    if not request.audit and feed.worker_timeout is not None:
+        timeout = feed.worker_timeout
     try:
         result = subprocess.run(
             [
@@ -90,7 +93,7 @@ def _worker(
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=settings.worker_timeout,
+            timeout=timeout,
             check=False,
         )
     except subprocess.TimeoutExpired:

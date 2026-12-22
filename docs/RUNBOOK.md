@@ -55,12 +55,21 @@ activity and only update `state/heartbeat.json`. [GitHub schedule behavior](http
 
 | Workflow | UTC schedule |
 | --- | --- |
-| Daily ingest | Every day at 02:17 |
+| Daily ingest | Every day at 09:17 |
 | Weekly ingest | Sunday at 03:43 |
 | Monthly ingest | The 2nd at 04:23 |
-| Catalog compaction | Every day at 06:11 |
+| Catalog compaction | Every day at 16:11 |
 | Endpoint audit | Tuesday at 06:47 |
 | Keepalive | The 1st and 15th at 05:29 |
+
+The UTC schedule audit observed FHRS bulk `Last-Modified: Tue, 22 Dec 2026
+02:27:51 GMT` and the California bulk object `Last-Modified: Mon, 21 Dec 2026
+08:01:25 GMT`. Both snapshots appeared after the old 02:17 start on their
+respective dates. The 09:17 slot is 1h15m35s after the later observed clock
+time. Recurring publication times still need verification. The 16:11
+compaction starts 6h54m after the daily slot, allowing for the current 10-minute
+planner and four serial 90-minute ingest jobs plus nominal queue headroom.
+Actual workflow starts may be delayed. [FHRS open data](https://ratings.food.gov.uk/open-data) · [California resource metadata](https://publish.data.ca.gov/api/3/action/resource_show?id=111c8c88-21f6-453c-ae2c-b4785a0624f5) · [GitHub schedule behavior](https://docs.github.com/en/actions/how-tos/troubleshoot-workflows)
 
 ## Recovery
 

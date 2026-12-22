@@ -14,9 +14,13 @@
   bulk-use permission can differ from a publisher's general terms.
 - The local FCC data directory responded 200 to standalone descriptive-UA
   probes, including a 211-byte counts-only sample. The rawvault scoped probe
-  recorded HTTP 403 while verifying robots. SBA domain DNS on the operator
-  host was unavailable at the original test. Treat hosted runner observations
-  independently and review these feeds before enabling unattended jobs.
+  recorded HTTP 403 while verifying robots on both the workstation and GitHub.
+  A plain workstation request with the same UA returned HTTP 200 and showed
+  only a PiplBot restriction. The cause of the scoped request refusal needs
+  verification. Keep FCC paused and ask the publisher about approved access.
+  Require a successful scoped robots and discovery check from any candidate
+  dedicated runner before enabling ingestion. SBA DNS on the workstation was
+  also unavailable. [FCC policy](https://data.fcc.gov/robots.txt) · [Hosted audit](https://github.com/mailshreyanshp/rawvault/actions/runs/50970282007)
 - Per-feed tier and cadence guide scheduling and operator planning. EPA
   requires component-license review before unattended ingestion. Heavy weekly
   FCC and Singapore runs need capacity and actual-duration observations.
@@ -39,6 +43,28 @@
 | `fcc_uls` | Raw EN records can include names and mailing addresses. Verify both daily and complete availability on the selected runner. Daily archives can contain a counts-only empty delta. [FCC ULS dataset](https://opendata.fcc.gov/Wireless/FCC-Universal-Licensing-System-ULS-/x28i-i4z4) |
 | `ca_grants_offered` | `ContactInfo` may identify people. Confirm CKAN fallback and current approved CDN when the publisher changes the resource. [California Grants Portal](https://www.grants.ca.gov/) |
 | `sg_acra_col2` | Review personal-data exclusions and source attribution. The source notes Companies Act s.12(2A) omissions. Verify keyless availability, optional production key, and rotating ticket host. [Singapore Open Data Licence](https://data.gov.sg/open-data-licence) |
+
+### EPA sign-off
+
+EPA supplies bulk archives for larger transfers and describes the Exporter
+as refreshed weekly. ECHO combines EPA records with state, tribal, local and
+regulated-party data. Its data-use page disclaims coverage and accuracy
+guarantees and warns about automated queries. FRS likewise links EPA and state
+systems. The generic EPA copyright disclaimer says individual works can
+carry different conditions. Confirm component rights, allowable reuse and
+acceptable polling of the bulk endpoints before removing the license flag.
+[EPA downloads](https://echo.epa.gov/tools/data-downloads) · [ECHO data use](https://echo.epa.gov/resources/echo-data/about-the-data) · [FRS sources](https://www.epa.gov/frs/frs-data-sources) · [EPA disclaimers](https://www.epa.gov/web-policies-and-procedures/epa-disclaimers)
+
+### Singapore monthly timing
+
+All 27 child metadata timestamps in the December 2026 sample fell between
+`2026-12-15T15:37:48+08:00` and `2026-12-15T15:39:36+08:00`. The next
+configured check on January 2 at 04:23 UTC is about 17 days and 21 hours
+after that batch. The publisher says the collection updates monthly. Its
+recurring release day and hour need verification. A candidate policy is to
+check only `sg_acra_col2` on the 16th, 20th and 26th at 04:23 UTC while
+keeping the existing second-day schedule for SBA. Unchanged child versions
+skip ticket creation and CSV downloads. [ACRA collection](https://data.gov.sg/collections/2/view) · [Collection metadata](https://api-production.data.gov.sg/v2/public/api/collections/2/metadata?withDatasetMetadata=true)
 
 ## Operational expectations
 

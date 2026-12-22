@@ -14,6 +14,6 @@ The operator asked to provision the empty GitHub repository and R2 bucket during
 
 ## Scheduled ingestion follow-up
 
-- Daily at 02:17 UTC covers `ca_grants_offered`, `openfda`, `uk_charity_commission` and `uk_fhrs`.
+- Daily at 09:17 UTC covers `ca_grants_offered`, `openfda`, `uk_charity_commission` and `uk_fhrs`. See the [schedule rationale](docs/RUNBOOK.md#schedule-controls) for the observed timestamps.
 - Monthly on the 2nd at 04:23 UTC covers `sba_7a_504` and `sg_acra_col2`.
 - Weekly on Sunday at 03:43 UTC has an empty matrix. EPA still requires component-license review. A direct read of FCC's robots policy found only a PiplBot restriction. The scoped hosted crawler received HTTP 403 for `robots.txt` on both cadences, so FCC is disabled for scheduling and remains in the endpoint audit. [Hosted audit](https://github.com/mailshreyanshp/rawvault/actions/runs/50970282007) · [FCC robots policy](https://data.fcc.gov/robots.txt) · [Diagnostic issue](https://github.com/mailshreyanshp/rawvault/issues/1)

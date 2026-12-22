@@ -15,13 +15,14 @@ import rawvault.runner
 import rawvault.worker
 
 
-def _feed() -> rawvault.config.FeedConfig:
+def _feed(worker_timeout: float | None = None) -> rawvault.config.FeedConfig:
     return rawvault.config.FeedConfig(
         feed_id="synthetic_fixture",
         pattern="direct_file",
         discovery_url="https://example.org/feed.csv",
         allowed_hosts=("example.org",),
         optional_env_vars=("CURRENT_FEED_KEY",),
+        worker_timeout=worker_timeout,
         license="Synthetic",
     )
 
@@ -79,6 +80,32 @@ class WorkerIsolationTest(unittest.TestCase):
                 )
             self.assertEqual(crash.error, "worker exited 77")
             self.assertEqual(crash.observations, ())
+
+    def test_feed_timeout_applies_only_to_ingestion(self) -> None:
+        """Pass the feed override for ingest and the default for audit."""
+        settings = rawvault.config.Settings(worker_timeout=45.0)
+        feed = _feed(worker_timeout=3600.0)
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            unittest.mock.patch.object(
+                subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 77),
+            ) as process,
+        ):
+            root = pathlib.Path(directory)
+            for audit, expected in ((False, 3600.0), (True, 45.0)):
+                with self.subTest(audit=audit):
+                    rawvault.runner._worker(
+                        root,
+                        settings,
+                        feed,
+                        root,
+                        rawvault.worker.Request(audit=audit),
+                    )
+                    self.assertEqual(
+                        process.call_args.kwargs["timeout"], expected
+                    )
 
     def test_per_feed_lock_fails_closed(self) -> None:
         """Reject a concurrent run without creating source observations."""
