@@ -6,9 +6,15 @@ import string
 import unittest
 from collections.abc import Mapping
 
+import httpx
+import pytest
+
 import rawvault.config
 import rawvault.contracts
 import rawvault.feeds.sg_acra_col2
+import rawvault.net
+import rawvault.registry
+import rawvault.worker
 
 _FIXTURES = pathlib.Path("tests/fixtures/sg_acra_col2")
 _TICKET = (
@@ -136,3 +142,67 @@ class AcraTest(unittest.TestCase):
         target = adapter.discover(ctx)[0]
         with self.assertRaisesRegex(ValueError, "Unexpected ACRA signed"):
             adapter.resolve(ctx, target)
+
+
+def test_idle_collection_uses_one_request(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run the worker against 27 known versions without requesting tickets."""
+    fixture = _Context()
+    adapter = rawvault.feeds.sg_acra_col2.ADAPTER
+    targets = adapter.discover(fixture)
+    urls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        if str(request.url) != fixture.config.discovery_url:
+            raise AssertionError("Idle collection requested a download ticket")
+        return httpx.Response(
+            200,
+            json={"code": 0, "data": {"datasetMetadata": fixture.partitions}},
+        )
+
+    scoped_client = rawvault.net.ScopedHttpClient
+
+    def client(
+        settings: rawvault.config.Settings,
+        feed: rawvault.config.FeedConfig,
+        *,
+        rate_per_second: float | None = None,
+    ) -> rawvault.net.ScopedHttpClient:
+        return scoped_client(
+            settings,
+            feed,
+            rate_per_second=rate_per_second,
+            transport=httpx.MockTransport(respond),
+            resolve=lambda _: ("93.184.216.34",),
+        )
+
+    monkeypatch.setattr(rawvault.net, "ScopedHttpClient", client)
+    monkeypatch.setattr(
+        rawvault.registry, "load", lambda *_: (fixture.config, adapter)
+    )
+    monkeypatch.setattr(
+        rawvault.config, "load_settings", lambda _: fixture.settings
+    )
+    previous = tuple(
+        rawvault.contracts.FeedStateSnapshot(
+            resource_id=target.resource_id,
+            last_upstream_version=target.upstream_version,
+            last_url=target.url,
+            last_sha256="0" * 64,
+            last_size=100,
+        )
+        for target in targets
+    )
+    outcome = rawvault.worker._process(
+        tmp_path,
+        fixture.config.feed_id,
+        tmp_path,
+        rawvault.worker.Request(cadence="monthly", state=previous),
+    )
+    check = unittest.TestCase()
+    check.assertEqual(urls, [fixture.config.discovery_url])
+    check.assertEqual(
+        [obs.status for obs in outcome.observations], ["unchanged"] * 27
+    )

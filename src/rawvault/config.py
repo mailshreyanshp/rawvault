@@ -108,6 +108,8 @@ class FeedConfig(pydantic.BaseModel):
     min_bytes: PositiveInt | None = None
     max_bytes: PositiveInt | None = None
     worker_timeout: PositiveFloat | None = None
+    probe_head: bool = False
+    backstop_full_fetch_hours: PositiveFloat | None = None
     rate_per_second: PositiveFloat | None = None
     rate_limit_env_var: str | None = None
     keyed_rate_per_second: PositiveFloat | None = None

@@ -55,16 +55,18 @@ carry different conditions. Confirm component rights, allowable reuse and
 acceptable polling of the bulk endpoints before removing the license flag.
 [EPA downloads](https://echo.epa.gov/tools/data-downloads) · [ECHO data use](https://echo.epa.gov/resources/echo-data/about-the-data) · [FRS sources](https://www.epa.gov/frs/frs-data-sources) · [EPA disclaimers](https://www.epa.gov/web-policies-and-procedures/epa-disclaimers)
 
-### Singapore monthly timing
+### Singapore change detection
 
 All 27 child metadata timestamps in the December 2026 sample fell between
-`2026-12-15T15:37:48+08:00` and `2026-12-15T15:39:36+08:00`. The next
-configured check on January 2 at 04:23 UTC is about 17 days and 21 hours
-after that batch. The publisher says the collection updates monthly. Its
-recurring release day and hour need verification. A candidate policy is to
-check only `sg_acra_col2` on the 16th, 20th and 26th at 04:23 UTC while
-keeping the existing second-day schedule for SBA. Unchanged child versions
-skip ticket creation and CSV downloads. [ACRA collection](https://data.gov.sg/collections/2/view) · [Collection metadata](https://api-production.data.gov.sg/v2/public/api/collections/2/metadata?withDatasetMetadata=true)
+`2026-12-15T15:37:48+08:00` and `2026-12-15T15:39:36+08:00`. The publisher
+says the collection updates monthly. Its recurring release day and hour need
+verification. Daily checks compare child versions and locators. An unchanged
+collection uses just one metadata request. The adapter makes at most four
+poll requests per changed child. For all 27 children that is one collection
+request and 135 download-API requests, with 134 intervals of 14 seconds
+when keyless. The 60-minute worker limit covers 31m16s of pacing and allows
+headroom for request latency and downloads. Network retries can still consume
+that headroom. [ACRA collection](https://data.gov.sg/collections/2/view) · [Collection metadata](https://api-production.data.gov.sg/v2/public/api/collections/2/metadata?withDatasetMetadata=true) · [Download API](https://guide.data.gov.sg/developer-guide/dataset-apis/download-dataset)
 
 ## Operational expectations
 

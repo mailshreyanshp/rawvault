@@ -1,7 +1,7 @@
-name: Monthly ingestion
+name: Daily poll for slow feeds
 'on':
   schedule:
-    - cron: '23 4 2 * *'
+    - cron: '43 4 * * *'
 
 permissions: {}
 

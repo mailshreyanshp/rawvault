@@ -6,6 +6,8 @@ discovery_url: https://api.fda.gov/download.json
 allowed_hosts: [api.fda.gov, download.open.fda.gov]
 api_authorized: The FDA publishes the public bulk download inventory and its partition links.
 freshness_hours: 168
+probe_head: true
+backstop_full_fetch_hours: 168
 min_bytes: 64
 max_bytes: 536870912
 license: U.S. Government works public domain under 17 U.S.C. § 105, subject to FDA terms and third-party rights.

@@ -18,6 +18,7 @@ import pydantic
 import rawvault.alerts
 import rawvault.catalog
 import rawvault.config
+import rawvault.contracts
 import rawvault.ledger
 import rawvault.storage.base
 import rawvault.storage.local
@@ -161,7 +162,7 @@ def _commit_observations(
     for index, observation in enumerate(outcome.observations):
         digest = observation.sha256
         size = observation.size
-        if observation.status in {"archived", "unchanged"}:
+        if observation.status in {"archived", "verified"}:
             if digest is None or size is None:
                 raise ValueError("successful worker result lacks blob identity")
             key = rawvault.storage.base.blob_key(digest)
@@ -172,12 +173,38 @@ def _commit_observations(
                         "staged blob missing or not a regular file"
                     )
                 backend.put_file(path, digest, size)
-            if not backend.verify(
-                key, digest, size, full_hash=observation.status == "unchanged"
-            ):
+            if not backend.verify(key, digest, size):
                 raise ValueError("archive object failed identity verification")
         committed.append(observation)
     return tuple(committed)
+
+
+def _ledger_observations(
+    event: rawvault.ledger.RunEvent,
+    state: Mapping[str, rawvault.contracts.FeedStateSnapshot],
+) -> tuple[rawvault.ledger.Observation, ...]:
+    day = (
+        datetime.datetime.fromisoformat(event.finished_at)
+        .astimezone(datetime.UTC)
+        .date()
+    )
+    saved = []
+    for item in event.observations:
+        previous = state.get(item.resource_id)
+        if (
+            item.status == "unchanged"
+            and previous
+            and previous.last_checked_at
+            and not previous.consecutive_failures
+            and previous.retry_after is None
+            and datetime.datetime.fromisoformat(previous.last_checked_at)
+            .astimezone(datetime.UTC)
+            .date()
+            == day
+        ):
+            continue
+        saved.append(item)
+    return tuple(saved)
 
 
 def _run_status(
@@ -239,12 +266,18 @@ def run(
                 license_review_required=feed.license_review_required,
                 error=outcome.error,
             )
-            if cloud is not None:
-                pending = staging / "publication"
-                path = rawvault.ledger.append(pending, event)
-                rawvault.storage.s3_compat.upload_ledger(cloud, pending, path)
-            rawvault.ledger.append(vault, event)
-            rawvault.catalog.rebuild(vault)
+            saved = _ledger_observations(event, state)
+            published = bool(saved) or event.status != "ok"
+            if published:
+                durable = event.model_copy(update={"observations": saved})
+                if cloud is not None:
+                    pending = staging / "publication"
+                    path = rawvault.ledger.append(pending, durable)
+                    rawvault.storage.s3_compat.upload_ledger(
+                        cloud, pending, path
+                    )
+                rawvault.ledger.append(vault, durable)
+                rawvault.catalog.rebuild(vault)
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
             ping_ok = rawvault.alerts.ping(feed.feed_id, "fail")
             with contextlib.suppress(OSError):
@@ -270,7 +303,9 @@ def run(
                 "feed_id": feed.feed_id,
                 "run_id": run_id,
                 "status": event.status,
+                "checked_at": event.finished_at,
                 "resources": len(observations),
+                "ledger_written": published,
                 "error": outcome.error,
                 "healthcheck_ok": ping_ok,
             },

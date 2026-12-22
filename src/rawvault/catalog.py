@@ -36,7 +36,8 @@ _TABLES: tuple[tuple[str, str], ...] = (
         "feed_id TEXT NOT NULL, resource_id TEXT NOT NULL, last_etag TEXT,"
         "last_modified TEXT, last_upstream_version TEXT NOT NULL,"
         "last_sha256 TEXT, last_size INTEGER, median_bytes INTEGER,"
-        "byte_history TEXT NOT NULL, validator_scope TEXT,"
+        "byte_history TEXT NOT NULL, validator_scope TEXT, last_url TEXT,"
+        "last_checked_at TEXT, last_changed_at TEXT, last_full_fetch_at TEXT,"
         "PRIMARY KEY (feed_id, resource_id)",
     ),
     (
@@ -61,7 +62,7 @@ def _json(value: object) -> bytes:
 
 
 def _advance(
-    item: ledger.Observation, previous: _Projection | None
+    item: ledger.Observation, previous: _Projection | None, observed_at: str
 ) -> _Projection:
     old = (
         previous.snapshot
@@ -69,9 +70,10 @@ def _advance(
         else contracts.FeedStateSnapshot(resource_id=item.resource_id)
     )
     current = old
-    if item.status in {"archived", "unchanged"}:
+    if item.status in {"archived", "verified", "unchanged"}:
         history = old.byte_history
         archiving = item.status == "archived"
+        full_fetch = item.status in {"archived", "verified"}
         if (
             archiving
             and item.size is not None
@@ -87,20 +89,30 @@ def _advance(
                 )
         current = dataclasses.replace(
             old,
-            last_etag=item.etag if archiving else item.etag or old.last_etag,
+            last_etag=item.etag if full_fetch else old.last_etag,
             last_modified=(
-                item.last_modified
-                if archiving
-                else item.last_modified or old.last_modified
+                item.last_modified if full_fetch else old.last_modified
             ),
             last_upstream_version=(
-                item.upstream_version or old.last_upstream_version
+                item.upstream_version
+                if full_fetch
+                else old.last_upstream_version
             ),
             last_sha256=item.sha256 or old.last_sha256,
             last_size=item.size if archiving else old.last_size,
             byte_history=history,
             last_validator_scope=(
-                item.validator_scope if archiving else old.last_validator_scope
+                item.validator_scope if full_fetch else old.last_validator_scope
+            ),
+            last_url=item.url if full_fetch else old.last_url,
+            last_checked_at=observed_at,
+            last_changed_at=(
+                observed_at
+                if archiving and item.sha256 != old.last_sha256
+                else old.last_changed_at
+            ),
+            last_full_fetch_at=(
+                observed_at if full_fetch else old.last_full_fetch_at
             ),
         )
     if item.status != "deferred" or previous is None:
@@ -177,7 +189,8 @@ def _store_state(
     for (feed, resource), projection in sorted(projections.items()):
         state = projection.snapshot
         connection.execute(
-            "INSERT INTO feed_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO feed_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+            " ?, ?, ?, ?)",
             (
                 feed,
                 resource,
@@ -189,6 +202,10 @@ def _store_state(
                 state.median_bytes,
                 json.dumps(state.byte_history),
                 state.last_validator_scope,
+                state.last_url,
+                state.last_checked_at,
+                state.last_changed_at,
+                state.last_full_fetch_at,
             ),
         )
         connection.execute(
@@ -256,13 +273,17 @@ def _rebuild(root: pathlib.Path) -> dict[str, int]:
             for table, schema in _TABLES:
                 conn.execute(f"DROP TABLE IF EXISTS {table}")
                 conn.execute(f"CREATE TABLE {table} ({schema})")
-            conn.execute("INSERT INTO schema_migrations VALUES (1), (2), (3)")
+            conn.execute(
+                "INSERT INTO schema_migrations VALUES (1), (2), (3), (4)"
+            )
             for event, path in events:
                 _store_run(conn, event, base.hash_file(path)[0])
                 for ordinal, item in enumerate(event.observations):
                     _store_observation(conn, event, ordinal, item, sizes)
                     key = event.feed_id, item.resource_id
-                    projections[key] = _advance(item, projections.get(key))
+                    projections[key] = _advance(
+                        item, projections.get(key), event.finished_at
+                    )
                     _record_provenance(event, item, key, provenance, manifests)
                     count += 1
             states = _store_state(conn, projections)
@@ -297,7 +318,7 @@ def _record_provenance(
     manifests.setdefault(event.feed_id, []).append(_json(record))
     if item.status == "archived":
         provenance[key] = {**record, "archived_at": event.finished_at}
-    elif item.status == "unchanged" and key in provenance:
+    elif item.status in {"verified", "unchanged"} and key in provenance:
         provenance[key]["observed_at"] = event.finished_at
 
 
@@ -312,11 +333,20 @@ def read_state(
         columns = {
             row[1] for row in conn.execute("PRAGMA table_info(feed_state)")
         }
-        scope = "validator_scope" if "validator_scope" in columns else "NULL"
+        extras = ", ".join(
+            column if column in columns else "NULL"
+            for column in (
+                "validator_scope",
+                "last_url",
+                "last_checked_at",
+                "last_changed_at",
+                "last_full_fetch_at",
+            )
+        )
         query = (
             "SELECT s.resource_id, last_etag, last_modified,"
             "last_upstream_version, last_sha256, last_size, byte_history,"
-            f"retry_after, consecutive_failures, {scope}"
+            f"retry_after, consecutive_failures, {extras}"
             " FROM feed_state s JOIN frontier f USING (feed_id, resource_id)"
             " WHERE s.feed_id = ? ORDER BY s.resource_id"
         )
@@ -332,8 +362,29 @@ def read_state(
                 retry_after=row[7],
                 consecutive_failures=row[8],
                 last_validator_scope=row[9],
+                last_url=row[10],
+                last_checked_at=row[11],
+                last_changed_at=row[12],
+                last_full_fetch_at=row[13],
             )
     return states
+
+
+def freshness(root: pathlib.Path) -> list[dict[str, str | None]]:
+    """List each resource's latest durable check, change, and full fetch."""
+    fields = (
+        "feed_id",
+        "resource_id",
+        "last_checked_at",
+        "last_changed_at",
+        "last_full_fetch_at",
+    )
+    with contextlib.closing(sqlite3.connect(root / "catalog.db")) as conn:
+        rows = conn.execute(
+            f"SELECT {', '.join(fields)} FROM feed_state"
+            " ORDER BY feed_id, resource_id"
+        )
+        return [dict(zip(fields, row, strict=True)) for row in rows]
 
 
 def blobs(root: pathlib.Path) -> tuple[tuple[str, int], ...]:

@@ -55,21 +55,37 @@ activity and only update `state/heartbeat.json`. [GitHub schedule behavior](http
 
 | Workflow | UTC schedule |
 | --- | --- |
-| Daily ingest | Every day at 09:17 |
+| Daily ingest | Every day at 00:17, 06:17, 12:17 and 18:17 |
 | Weekly ingest | Sunday at 03:43 |
-| Monthly ingest | The 2nd at 04:23 |
+| Daily poll for slow feeds (`monthly` profile) | Every day at 04:43 |
 | Catalog compaction | Every day at 16:11 |
 | Endpoint audit | Tuesday at 06:47 |
 | Keepalive | The 1st and 15th at 05:29 |
 
-The UTC schedule audit observed FHRS bulk `Last-Modified: Tue, 22 Dec 2026
-02:27:51 GMT` and the California bulk object `Last-Modified: Mon, 21 Dec 2026
-08:01:25 GMT`. Both snapshots appeared after the old 02:17 start on their
-respective dates. The 09:17 slot is 1h15m35s after the later observed clock
-time. Recurring publication times still need verification. The 16:11
-compaction starts 6h54m after the daily slot, allowing for the current 10-minute
-planner and four serial 90-minute ingest jobs plus nominal queue headroom.
-Actual workflow starts may be delayed. [FHRS open data](https://ratings.food.gov.uk/open-data) · [California resource metadata](https://publish.data.ca.gov/api/3/action/resource_show?id=111c8c88-21f6-453c-ae2c-b4785a0624f5) · [GitHub schedule behavior](https://docs.github.com/en/actions/how-tos/troubleshoot-workflows)
+Polls use UTC intervals independent of upstream publication hours. California
+compares the CKAN resource timestamp and URL. SBA compares its resource title
+vintage and URL. Singapore compares all 27 child timestamps and locators in
+one collection response. FDA compares partition export dates and bulk HEAD
+validators. FHRS and Charity Commission compare bulk HEAD validators after
+discovery. Content length alone never suppresses a fetch. Compaction reads
+committed immutable events and can safely run while another poll is in flight.
+Actual workflow starts may be delayed. [GitHub schedule behavior](https://docs.github.com/en/actions/how-tos/troubleshoot-workflows)
+
+`backstop_full_fetch_hours` measures time since the last successful full
+fetch and hash. California uses 24 hours, FDA and Charity Commission use 168,
+and heavier FHRS, SBA, and Singapore payloads use their publisher signals
+without a forced periodic fetch. A backstop bypasses validators and hashes
+the body. Matching bytes refresh the full-fetch time without a blob write.
+Use `rawvault run --feed FEED --force-full-fetch` for a deliberate recheck.
+
+The ledger records changes, full-hash verification, errors and recovery.
+Routine unchanged probes publish at most one confirmation per resource per
+UTC day. Later same-day probes return success and record their check time in
+the run report and Actions summary without another ledger write. `status`
+reports durable `last_checked_at`, the time of the last archive content
+change in `last_changed_at`, and the most recent full read in
+`last_full_fetch_at`. Refresh from the cloud ledger before reviewing cloud
+status. `verify-vault --full-hash` audits stored bytes separately.
 
 ## Recovery
 

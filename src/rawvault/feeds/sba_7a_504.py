@@ -62,7 +62,9 @@ class SbaAdapter:
             if match is not None:
                 url, vintage = match
                 return (
-                    rawvault.contracts.FetchTarget(key, url, "csv", vintage),
+                    rawvault.contracts.FetchTarget(
+                        key, url, "csv", vintage, skip_unchanged=True
+                    ),
                 )
         base = ctx.config.discovery_url
         for link in rawvault.discovery.links(ctx.get_text(base)):
@@ -72,6 +74,7 @@ class SbaAdapter:
                     ctx.join_url(base, link.href),
                     "csv",
                     _vintage(link.text),
+                    skip_unchanged=True,
                 )
                 return (target,)
         return ()

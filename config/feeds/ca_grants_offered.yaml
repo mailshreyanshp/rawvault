@@ -9,6 +9,7 @@ allowed_hosts:
   - 83025b28472d6aa2bf5ae59f3724aa78.us.r2.cloudflarestorage.com
 api_authorized: The California State Library publishes the CKAN metadata API and bulk CSV link.
 freshness_hours: 48
+backstop_full_fetch_hours: 24
 min_bytes: 64
 max_bytes: 33554432
 license: Other (Public Domain)

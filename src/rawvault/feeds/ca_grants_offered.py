@@ -58,6 +58,7 @@ def _target(
         ),
         format="csv",
         upstream_version=vintage if isinstance(vintage, str) else "",
+        skip_unchanged=True,
     )
 
 

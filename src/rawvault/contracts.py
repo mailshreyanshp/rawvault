@@ -73,6 +73,10 @@ class FeedStateSnapshot:
     retry_after: str | None = None
     consecutive_failures: int = 0
     last_validator_scope: str | None = None
+    last_url: str | None = None
+    last_checked_at: str | None = None
+    last_changed_at: str | None = None
+    last_full_fetch_at: str | None = None
 
     @property
     def median_bytes(self) -> int | None:

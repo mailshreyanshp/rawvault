@@ -9,6 +9,8 @@ allowed_hosts:
 respect_robots: true
 max_bytes: 314572800
 freshness_hours: 30
+probe_head: true
+backstop_full_fetch_hours: 168
 license: UK Open Government Licence v3.0
 pii_classification: contains_public_register_personal_names
 caveats:

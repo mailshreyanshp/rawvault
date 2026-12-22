@@ -27,6 +27,7 @@ class Request(pydantic.BaseModel):
     only_resource: str | None = None
     max_bytes: int | None = None
     force_accept_anomaly: bool = False
+    force_full_fetch: bool = False
     audit: bool = False
 
 
@@ -126,6 +127,7 @@ def _failure(
 def _unchanged(
     target: rawvault.contracts.FetchTarget,
     previous: rawvault.contracts.FeedStateSnapshot,
+    probe: str,
 ) -> rawvault.ledger.Observation:
     return rawvault.ledger.Observation(
         resource_id=target.resource_id,
@@ -137,9 +139,53 @@ def _unchanged(
         last_modified=previous.last_modified,
         upstream_version=target.upstream_version
         or previous.last_upstream_version,
-        tags=target.tags,
+        tags=(*target.tags, f"probe:{probe}"),
         validator_scope=previous.last_validator_scope,
     )
+
+
+def _backstop_due(
+    previous: rawvault.contracts.FeedStateSnapshot, hours: float | None
+) -> bool:
+    if hours is None:
+        return False
+    if previous.last_full_fetch_at is None:
+        return True
+    elapsed = datetime.datetime.now(
+        datetime.UTC
+    ) - datetime.datetime.fromisoformat(previous.last_full_fetch_at)
+    return elapsed.total_seconds() >= 3600 * hours
+
+
+def _head_matches(
+    client: rawvault.net.ScopedHttpClient,
+    resolved: rawvault.contracts.ResolvedDownload,
+    previous: rawvault.contracts.FeedStateSnapshot,
+) -> bool:
+    try:
+        with client.open(
+            resolved.url, headers=resolved.headers, method="HEAD"
+        ) as response:
+            if rawvault.net.validator_scope(str(response.url)) != (
+                previous.last_validator_scope
+            ):
+                return False
+            etag = response.headers.get("etag")
+            modified = response.headers.get("last-modified")
+            length = response.headers.get("content-length")
+    except rawvault.net.NetworkError as error:
+        if error.status in {405, 501}:
+            return False
+        raise
+    if etag is not None and etag != previous.last_etag:
+        return False
+    if modified is not None and modified != previous.last_modified:
+        return False
+    same_length = length == str(previous.last_size)
+    if length is not None and not same_length:
+        return False
+    strong_tag = bool(etag and not etag.startswith("W/"))
+    return strong_tag or bool(modified and same_length)
 
 
 def _download(
@@ -161,22 +207,36 @@ def _download(
                 retry_after=previous.retry_after,
                 consecutive_failures=previous.consecutive_failures,
             )
-    validators = None
-    if previous and previous.last_sha256:
-        if (
-            target.skip_unchanged
-            and target.upstream_version
-            and target.upstream_version == previous.last_upstream_version
-        ):
-            return _unchanged(target, previous)
-        if previous.last_validator_scope is not None:
-            validators = rawvault.net.ConditionalRequest(
-                previous.last_etag,
-                previous.last_modified,
-                previous.last_validator_scope,
-            )
     try:
+        locator = rawvault.net.canonical_url(target.url)
+        reusable = (
+            previous
+            if previous
+            and previous.last_sha256
+            and previous.last_url == locator
+            and (
+                not target.upstream_version
+                or target.upstream_version == previous.last_upstream_version
+            )
+            and not request.force_full_fetch
+            and not _backstop_due(
+                previous, ctx.config.backstop_full_fetch_hours
+            )
+            else None
+        )
+        if reusable and target.skip_unchanged and target.upstream_version:
+            return _unchanged(target, reusable, "metadata")
         resolved = adapter.resolve(ctx, target)
+        validators = None
+        if reusable and ctx.config.probe_head:
+            if _head_matches(client, resolved, reusable):
+                return _unchanged(target, reusable, "head")
+        elif reusable and reusable.last_validator_scope is not None:
+            validators = rawvault.net.ConditionalRequest(
+                reusable.last_etag,
+                reusable.last_modified,
+                reusable.last_validator_scope,
+            )
         limits = [
             limit
             for limit in (
@@ -218,7 +278,7 @@ def _download(
                 or validators is None
             ):
                 return _failure(target, previous, "unexpected 304 response")
-            return _unchanged(target, previous)
+            return _unchanged(target, previous, "conditional")
         post_check = adapter.post_check(ctx, target, destination)
         if not post_check.accepted:
             return _failure(
@@ -247,11 +307,15 @@ def _download(
         tags = (*target.tags, *post_check.tags)
         if post_check.expect_size_drop:
             tags = (*tags, rawvault.contracts.EXPECTED_SIZE_DROP_TAG)
+        same_blob = previous and (blob.sha256, blob.size) == (
+            previous.last_sha256,
+            previous.last_size,
+        )
         return rawvault.ledger.Observation(
             resource_id=target.resource_id,
-            url=rawvault.net.canonical_url(target.url),
+            url=locator,
             source_url=source_url,
-            status="archived",
+            status="verified" if same_blob else "archived",
             sha256=blob.sha256,
             size=blob.size,
             etag=etag,

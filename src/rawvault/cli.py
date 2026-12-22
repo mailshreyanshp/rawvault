@@ -185,6 +185,7 @@ def run(
     only_resource: Annotated[str | None, typer.Option()] = None,
     max_bytes: Annotated[int | None, typer.Option(min=1)] = None,
     force_accept_anomaly: Annotated[bool, typer.Option()] = False,
+    force_full_fetch: Annotated[bool, typer.Option()] = False,
 ) -> None:
     """Ingest one feed or all enabled feeds on the selected cadence."""
     root, vault, settings = _settings(ctx)
@@ -200,6 +201,7 @@ def run(
         only_resource=only_resource,
         max_bytes=max_bytes,
         force_accept_anomaly=force_accept_anomaly,
+        force_full_fetch=force_full_fetch,
     )
     failed = False
     for declaration in feeds.values():
@@ -211,7 +213,14 @@ def run(
         if not selected:
             continue
         event = rawvault.runner.run(root, vault, settings, declaration, request)
-        _json(event.model_dump(mode="json"))
+        _json(
+            {
+                **event.model_dump(mode="json"),
+                "ledger_written": (
+                    vault / rawvault.ledger.event_key(event)
+                ).is_file(),
+            }
+        )
         failed |= event.status != "ok"
     if failed:
         raise typer.Exit(1)
@@ -260,7 +269,8 @@ def verify_vault(
 def status(ctx: typer.Context) -> None:
     """Show record counts and archive metadata for the local ledger."""
     _, vault, _ = _settings(ctx)
-    _json(rawvault.catalog.rebuild(vault))
+    counts = rawvault.catalog.rebuild(vault)
+    _json({**counts, "freshness": rawvault.catalog.freshness(vault)})
 
 
 @app.command("sync-cloud")

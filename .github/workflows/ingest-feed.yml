@@ -19,6 +19,10 @@ name: Ingest feed
         description: Optional per-resource byte ceiling (0 uses feed defaults)
         default: 0
         type: number
+      force_full_fetch:
+        description: Fetch and hash payloads even when the probe is unchanged
+        default: false
+        type: boolean
       verify_full_hash:
         description: Read and hash all committed remote blobs after this run
         default: false
@@ -37,6 +41,9 @@ name: Ingest feed
       max_bytes:
         default: 0
         type: number
+      force_full_fetch:
+        default: false
+        type: boolean
       verify_full_hash:
         default: false
         type: boolean
@@ -90,6 +97,7 @@ jobs:
           CADENCE: ${{ inputs.cadence }}
           ONLY_RESOURCE: ${{ inputs.only_resource }}
           MAX_BYTES: ${{ inputs.max_bytes }}
+          FORCE_FULL_FETCH: ${{ inputs.force_full_fetch }}
           VERIFY_FULL_HASH: ${{ inputs.verify_full_hash }}
           VAULT_STORAGE_MODE: ${{ vars.VAULT_STORAGE_MODE }}
           VAULT_CLOUD_BUCKET: ${{ vars.VAULT_CLOUD_BUCKET }}
@@ -116,8 +124,9 @@ jobs:
             echo "::error::Invalid feed ID or byte ceiling."
             exit 1
           fi
-          uv run --no-sync rawvault list-feeds --format json --cadence "$CADENCE" \
-            | jq -e --arg feed "$FEED" 'any(.[]; .feed_id == $feed)' >/dev/null
+          uv run --no-sync rawvault list-feeds --format json --enabled-only \
+            --cadence "$CADENCE" | jq -e --arg feed "$FEED" \
+            'any(.[]; .feed_id == $feed and (.license_review_required | not))' >/dev/null
           args=(--feed "$FEED" --cadence "$CADENCE")
           if [[ -n "$ONLY_RESOURCE" ]]; then
             args+=(--only-resource "$ONLY_RESOURCE")
@@ -125,13 +134,22 @@ jobs:
           if [[ "$MAX_BYTES" != 0 ]]; then
             args+=(--max-bytes "$MAX_BYTES")
           fi
+          if [[ "$FORCE_FULL_FETCH" == true ]]; then
+            args+=(--force-full-fetch)
+          fi
           event="$RUNNER_TEMP/rawvault-event.json"
           status=0
           uv run --no-sync rawvault run "${args[@]}" >"$event" || status=$?
           if [[ -s "$event" ]]; then
-            jq -c '{feed_id, run_id, status, resources:(.observations | length),
+            jq -c '{feed_id, run_id, status, ledger_written, checked_at:.finished_at,
+              resources:(.observations | length),
               archive_bytes:([.observations[] | select(.status == "archived")
                 | .size] | add // 0),
+              downloaded_bytes:([.observations[] | select(.status == "archived" or
+                .status == "verified") | .size] | add // 0),
+              unchanged:([.observations[] | select(.status == "unchanged")] | length),
+              metadata_skips:([.observations[] | select(.tags | index("probe:metadata"))]
+                | length),
               failures:([.observations[] | select(.status == "failed" or
                 .status == "quarantined")] | length)}' "$event"
           fi
@@ -140,8 +158,12 @@ jobs:
           fi
           if [[ "$VERIFY_FULL_HASH" == true ]]; then
             jq -e 'any(.observations[];
-              .status == "archived" or .status == "unchanged")' "$event" >/dev/null
+              .status == "archived" or .status == "verified" or
+              .status == "unchanged")' "$event" >/dev/null
             uv run --no-sync rawvault verify-vault --full-hash
+            jq -c '[.observations[] | select(.sha256 != null) | .sha256 as $sha |
+              {key:("blobs/sha256/" + $sha[0:2] + "/" + $sha[2:4] + "/" + $sha),
+              bytes:.size,sha256:$sha}] | unique' "$event"
           fi
       - name: Copy verified objects to the optional cold mirror
         if: vars.VAULT_MIRROR_BUCKET != ''

@@ -11,6 +11,7 @@ respect_robots: true
 min_bytes: 32
 max_bytes: 536870912
 freshness_hours: 48
+probe_head: true
 license: Open Government Licence v3.0
 primary_keys: [FHRSID, LocalAuthorityBusinessID]
 pii_classification: business_addresses_with_possible_home_addresses

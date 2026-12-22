@@ -13,7 +13,7 @@ import rawvault.storage.base as base
 import rawvault.storage.local as local
 
 type ObservationStatus = Literal[
-    "archived", "unchanged", "failed", "deferred", "quarantined"
+    "archived", "verified", "unchanged", "failed", "deferred", "quarantined"
 ]
 type RunStatus = Literal["ok", "partial", "failed"]
 
@@ -56,8 +56,8 @@ class Observation(pydantic.BaseModel):
         """Require both a checksum and byte count for archived content."""
         if (self.sha256 is None) != (self.size is None):
             raise ValueError("incomplete observation blob identity")
-        if self.status == "archived" and self.sha256 is None:
-            raise ValueError("archived observation requires a blob")
+        if self.status in {"archived", "verified"} and self.sha256 is None:
+            raise ValueError("full fetch observation requires a blob")
         if self.retry_after is not None:
             _utc(self.retry_after)
         return self

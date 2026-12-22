@@ -209,7 +209,7 @@ class PersistenceTest(unittest.TestCase):
         self.assertEqual(state.last_size, size)
         self.assertIsNone(state.last_etag)
         target = contracts.FetchTarget(item.resource_id, item.url, "csv")
-        unchanged = worker._unchanged(target, state)
+        unchanged = worker._unchanged(target, state, "conditional")
         self.assertEqual((unchanged.sha256, unchanged.size), (digest, size))
 
     def test_mirror_receipt_follows_verified_copy(self) -> None:
