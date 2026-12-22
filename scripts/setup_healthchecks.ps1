@@ -3,13 +3,7 @@ param([switch]$Apply)
 
 $repo = 'mailshreyanshp/rawvault'
 $checks = [ordered]@{
-    ca_grants_offered = '17 */6 * * *'
-    openfda = '17 */6 * * *'
-    uk_charity_commission = '17 */6 * * *'
-    uk_fhrs = '17 */6 * * *'
-    sba_7a_504 = '43 4 * * *'
-    sg_acra_col2 = '43 4 * * *'
-    epa_echo_frs = '43 3 * * 0'
+    poll_feeds = '17 */6 * * *'
 }
 
 if (-not $Apply) {

@@ -1,14 +1,16 @@
 feed_id: ca_grants_offered
 pattern: direct_file
 tier: lightweight
-cadence: [daily]
+min_probe_interval_hours: 6
+max_probe_interval_hours: 24
+probe_backoff_factor: 1.5
 discovery_url: https://publish.data.ca.gov/api/3/action/resource_show?id=111c8c88-21f6-453c-ae2c-b4785a0624f5
 allowed_hosts:
   - publish.data.ca.gov
   - data.ca.gov
   - 83025b28472d6aa2bf5ae59f3724aa78.us.r2.cloudflarestorage.com
 api_authorized: The California State Library publishes the CKAN metadata API and bulk CSV link.
-freshness_hours: 48
+change_warn_hours: 48
 backstop_full_fetch_hours: 24
 min_bytes: 64
 max_bytes: 33554432

@@ -1,0 +1,122 @@
+name: Adaptive feed poller
+"on":
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      feed:
+        description: Optionally limit the poll to one due feed
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: rawvault-poll-feeds
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.RAWVAULT_SCHEDULES_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      feeds: ${{ steps.matrix.outputs.feeds }}
+      scheduled: ${{ steps.matrix.outputs.scheduled }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.14.0"
+          python-version: "3.12"
+          enable-cache: false
+      - run: uv sync --locked --extra cloud
+      - name: Start the scheduled poller heartbeat
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          HEALTHCHECKS_POLL_FEEDS_PING_URL: ${{ secrets.HEALTHCHECKS_POLL_FEEDS_PING_URL }}
+        run: uv run --no-sync python -m rawvault.alerts heartbeat --phase start
+      - name: Plan due feeds from the private ledger
+        id: matrix
+        shell: bash
+        env:
+          SELECTED_FEED: ${{ inputs.feed }}
+          GIE_API_KEY: ${{ secrets.GIE_API_KEY != '' && 'configured' || '' }}
+          VAULT_STORAGE_MODE: ${{ vars.VAULT_STORAGE_MODE }}
+          VAULT_CLOUD_BUCKET: ${{ vars.VAULT_CLOUD_BUCKET }}
+          VAULT_CLOUD_REGION: ${{ vars.VAULT_CLOUD_REGION || 'auto' }}
+          VAULT_CLOUD_ACCESS_KEY_ID: ${{ secrets.VAULT_CLOUD_ACCESS_KEY_ID }}
+          VAULT_CLOUD_SECRET_ACCESS_KEY: ${{ secrets.VAULT_CLOUD_SECRET_ACCESS_KEY }}
+          VAULT_CLOUD_ENDPOINT: ${{ secrets.VAULT_CLOUD_ENDPOINT }}
+        run: |
+          if [[ "$VAULT_STORAGE_MODE" != s3_compat || -z "$VAULT_CLOUD_ENDPOINT" ]]; then
+            echo '::error::Configure private R2 storage before polling feeds.'
+            exit 1
+          fi
+          if [[ -n "$SELECTED_FEED" ]]; then
+            uv run --no-sync rawvault list-feeds --format json | \
+              jq -e --arg feed "$SELECTED_FEED" 'any(.[]; .feed_id == $feed)' >/dev/null
+          fi
+          feeds=$(uv run --no-sync rawvault due-feeds --format json | \
+            jq -c --arg feed "$SELECTED_FEED" '[.[] | select($feed == "" or
+              .feed_id == $feed) | {feed_id, credential_env_vars}]')
+          jq -c '{due_count:length, feeds:map(.feed_id)}' <<<"$feeds"
+          printf 'feeds=%s\n' "$feeds" >> "$GITHUB_OUTPUT"
+          printf 'scheduled=%s\n' "$(jq -r 'length > 0' <<<"$feeds")" >> "$GITHUB_OUTPUT"
+      - name: Finish the scheduled poller heartbeat
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          HEALTHCHECKS_POLL_FEEDS_PING_URL: ${{ secrets.HEALTHCHECKS_POLL_FEEDS_PING_URL }}
+        run: uv run --no-sync python -m rawvault.alerts heartbeat --phase success
+      - name: Alert on poll planning failure
+        if: failure()
+        continue-on-error: true
+        shell: bash
+        env:
+          HEALTHCHECKS_POLL_FEEDS_PING_URL: ${{ github.event_name == 'schedule' && secrets.HEALTHCHECKS_POLL_FEEDS_PING_URL || '' }}
+          NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+        run: |
+          if [[ -n "$HEALTHCHECKS_POLL_FEEDS_PING_URL" ]]; then
+            bash scripts/send-alert.sh heartbeat --phase fail || :
+          fi
+          if [[ -n "$NTFY_TOPIC_URL" || ( -n "$PUSHOVER_USER_KEY" && -n "$PUSHOVER_APP_TOKEN" ) ]]; then
+            bash scripts/send-alert.sh poll
+          fi
+
+  ingest:
+    needs: plan
+    if: needs.plan.outputs.scheduled == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.feeds) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ingest-feed.yml
+    with:
+      feed: ${{ matrix.feed_id }}
+      due_only: true
+    secrets:
+      VAULT_CLOUD_ACCESS_KEY_ID: ${{ secrets.VAULT_CLOUD_ACCESS_KEY_ID }}
+      VAULT_CLOUD_SECRET_ACCESS_KEY: ${{ secrets.VAULT_CLOUD_SECRET_ACCESS_KEY }}
+      VAULT_CLOUD_ENDPOINT: ${{ secrets.VAULT_CLOUD_ENDPOINT }}
+      VAULT_MIRROR_ACCESS_KEY_ID: ${{ secrets.VAULT_MIRROR_ACCESS_KEY_ID }}
+      VAULT_MIRROR_SECRET_ACCESS_KEY: ${{ secrets.VAULT_MIRROR_SECRET_ACCESS_KEY }}
+      VAULT_MIRROR_ENDPOINT: ${{ secrets.VAULT_MIRROR_ENDPOINT }}
+      DATA_GOV_SG_API_KEY: ${{ contains(matrix.credential_env_vars, 'DATA_GOV_SG_API_KEY') && secrets.DATA_GOV_SG_API_KEY || '' }}
+      SG_API_KEY: ${{ contains(matrix.credential_env_vars, 'DATA_GOV_SG_API_KEY') && secrets.SG_API_KEY || '' }}
+      GIE_API_KEY: ${{ contains(matrix.credential_env_vars, 'GIE_API_KEY') && secrets.GIE_API_KEY || '' }}
+      NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+      NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+      PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+      PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}

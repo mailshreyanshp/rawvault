@@ -2,7 +2,10 @@ feed_id: uk_fhrs
 pattern: direct_file
 tier: lightweight
 enabled: true
-cadence: [daily]
+min_probe_interval_hours: 6
+max_probe_interval_hours: 18
+probe_backoff_factor: 1.5
+backstop_full_fetch_hours: null
 discovery_url: https://ratings.food.gov.uk/open-data
 allowed_hosts:
   - ratings.food.gov.uk
@@ -10,7 +13,7 @@ allowed_hosts:
 respect_robots: true
 min_bytes: 32
 max_bytes: 536870912
-freshness_hours: 48
+change_warn_hours: 48
 probe_head: true
 license: Open Government Licence v3.0
 primary_keys: [FHRSID, LocalAuthorityBusinessID]

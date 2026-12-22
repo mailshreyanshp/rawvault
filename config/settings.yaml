@@ -1,6 +1,11 @@
 data_dir: data
 storage_mode: local
 concurrency: 1
+min_probe_interval_hours: 6
+max_probe_interval_hours: 24
+probe_backoff_factor: 1.5
+backstop_full_fetch_hours: null
+change_warn_hours: 72
 chunk_size: 1048576
 connect_timeout: 10.0
 read_timeout: 60.0

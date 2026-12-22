@@ -14,12 +14,12 @@ _ROOT = pathlib.Path(__file__).parents[2]
 _FIXTURES = _ROOT / "tests/fixtures/fcc_uls"
 
 
-def _context(cadence: str) -> unittest.mock.Mock:
+def _context(profile: str) -> unittest.mock.Mock:
     config = rawvault.config.load_feeds(_ROOT)["fcc_uls"]
     context = unittest.mock.Mock(spec=rawvault.contracts.FeedContext)
     context.config = config
-    context.cadence = cadence
-    page = "complete.html" if cadence == "weekly" else "daily.html"
+    context.profile = profile
+    page = "complete.html" if profile == "complete" else "daily.html"
     context.get_text.return_value = (_FIXTURES / page).read_text(
         encoding="utf-8"
     )
@@ -30,7 +30,7 @@ def _context(cadence: str) -> unittest.mock.Mock:
 def test_daily_only_selects_allowlisted_basenames() -> None:
     """Reject duplicates, traversal, foreign hosts, and unwanted licenses."""
     case = unittest.TestCase()
-    ctx = _context("daily")
+    ctx = _context("delta")
     targets = tuple(rawvault.feeds.fcc_uls.ADAPTER.discover(ctx))
     case.assertEqual(
         [target.resource_id for target in targets],
@@ -47,7 +47,7 @@ def test_daily_only_selects_allowlisted_basenames() -> None:
 def test_weekly_uses_complete_basenames() -> None:
     """Read the separate complete index and preserve case in source URLs."""
     case = unittest.TestCase()
-    ctx = _context("weekly")
+    ctx = _context("complete")
     targets = tuple(rawvault.feeds.fcc_uls.ADAPTER.discover(ctx))
     case.assertEqual(
         [target.resource_id for target in targets],
@@ -64,7 +64,7 @@ def test_weekly_uses_complete_basenames() -> None:
 def test_counts_only_and_entity_member_tags(tmp_path: pathlib.Path) -> None:
     """Tag empty deltas and EN archives without reading entity record data."""
     case = unittest.TestCase()
-    ctx = _context("daily")
+    ctx = _context("delta")
     adapter = rawvault.feeds.fcc_uls.ADAPTER
     target = next(iter(adapter.discover(ctx)))
     path = tmp_path / "synthetic.zip"
@@ -73,8 +73,10 @@ def test_counts_only_and_entity_member_tags(tmp_path: pathlib.Path) -> None:
     result = adapter.post_check(ctx, target, path)
     case.assertEqual(result.tags, ("empty_delta",))
     case.assertTrue(result.expect_size_drop)
+    complete = _context("complete")
+    complete_target = next(iter(adapter.discover(complete)))
     case.assertFalse(
-        adapter.post_check(_context("weekly"), target, path).accepted
+        adapter.post_check(complete, complete_target, path).accepted
     )
     with zipfile.ZipFile(path, "a") as archive:
         archive.writestr("EN.dat", b"")

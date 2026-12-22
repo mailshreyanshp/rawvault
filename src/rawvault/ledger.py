@@ -16,6 +16,9 @@ type ObservationStatus = Literal[
     "archived", "verified", "unchanged", "failed", "deferred", "quarantined"
 ]
 type RunStatus = Literal["ok", "partial", "failed"]
+type ProbeOutcome = Literal[
+    "changed", "unchanged", "probe_failure", "quarantined", "deferred"
+]
 
 
 class Observation(pydantic.BaseModel):
@@ -59,7 +62,39 @@ class Observation(pydantic.BaseModel):
         if self.status in {"archived", "verified"} and self.sha256 is None:
             raise ValueError("full fetch observation requires a blob")
         if self.retry_after is not None:
-            _utc(self.retry_after)
+            parse_time(self.retry_after)
+        return self
+
+
+class ProbeState(pydantic.BaseModel):
+    """Persist the feed-level probe frontier independently of payloads."""
+
+    model_config = pydantic.ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    last_checked_at: str | None = None
+    last_success_at: str | None = None
+    last_changed_at: str | None = None
+    consecutive_unchanged_polls: int = pydantic.Field(default=0, ge=0)
+    consecutive_failures: int = pydantic.Field(default=0, ge=0)
+    current_probe_interval_hours: int | None = pydantic.Field(
+        default=None, gt=0
+    )
+    next_probe_due_at: str | None = None
+    outcome: ProbeOutcome | None = None
+
+    @pydantic.model_validator(mode="after")
+    def check_times(self) -> "ProbeState":
+        """Require aware timestamps and a due time after its check."""
+        for stamp in (self.last_success_at, self.last_changed_at):
+            if stamp is not None:
+                parse_time(stamp)
+        checked = (
+            parse_time(self.last_checked_at) if self.last_checked_at else None
+        )
+        if self.next_probe_due_at is not None and (
+            checked is None or parse_time(self.next_probe_due_at) <= checked
+        ):
+            raise ValueError("probe deadline must follow a completed check")
         return self
 
 
@@ -81,22 +116,33 @@ class RunEvent(pydantic.BaseModel):
     pii_classification: str = ""
     license_review_required: bool = False
     workflow_run_url: str | None = None
+    probe_state: ProbeState | None = None
+    full_probe: bool = True
 
     @pydantic.model_serializer(mode="wrap")
     def serialize(
         self, handler: pydantic.SerializerFunctionWrapHandler
     ) -> dict[str, object]:
-        """Preserve canonical bytes of events written before Actions links."""
+        """Keep pre-checkpoint ledger records byte-for-byte replayable."""
         payload = cast(dict[str, object], handler(self))
         if self.workflow_run_url is None:
             payload.pop("workflow_run_url", None)
+        if self.probe_state is None:
+            payload.pop("probe_state", None)
+        if self.full_probe:
+            payload.pop("full_probe", None)
         return payload
 
     @pydantic.model_validator(mode="after")
     def check_times(self) -> "RunEvent":
         """Require timezone-aware times and a nonnegative duration."""
-        if _utc(self.finished_at) < _utc(self.started_at):
+        if parse_time(self.finished_at) < parse_time(self.started_at):
             raise ValueError("run finish precedes its start")
+        if self.probe_state is not None and (
+            not self.full_probe
+            or self.probe_state.last_checked_at != self.finished_at
+        ):
+            raise ValueError("probe checkpoint does not match the run")
         return self
 
 
@@ -108,7 +154,8 @@ class _Record(pydantic.BaseModel):
     event: RunEvent
 
 
-def _utc(value: str) -> datetime.datetime:
+def parse_time(value: str) -> datetime.datetime:
+    """Normalize an aware ledger timestamp to UTC."""
     converted = datetime.datetime.fromisoformat(value)
     if converted.tzinfo is None:
         raise ValueError("ledger timestamps require a timezone")
@@ -117,12 +164,12 @@ def _utc(value: str) -> datetime.datetime:
 
 def sort_key(event: RunEvent) -> tuple[datetime.datetime, str, str]:
     """Return a finish-time ordering with a stable concurrent tie-breaker."""
-    return _utc(event.finished_at), event.feed_id, event.run_id
+    return parse_time(event.finished_at), event.feed_id, event.run_id
 
 
 def event_key(event: RunEvent) -> str:
     """Compute the only valid publish path for an event."""
-    start = _utc(event.started_at)
+    start = parse_time(event.started_at)
     prefix = f"ledger/year={start:%Y}/month={start:%m}/day={start:%d}"
     return f"{prefix}/{event.feed_id}__{event.run_id}.json"
 

@@ -1,13 +1,16 @@
 feed_id: epa_echo_frs
 pattern: direct_file
 tier: heavy
-cadence: [weekly]
+min_probe_interval_hours: 24
+max_probe_interval_hours: 72
+probe_backoff_factor: 1.5
+backstop_full_fetch_hours: null
 discovery_url: https://echo.epa.gov/tools/data-downloads
 allowed_hosts: [echo.epa.gov]
 respect_robots: true
 min_bytes: 1048576
 max_bytes: 734003200
-freshness_hours: 192
+change_warn_hours: 192
 license: EPA federal publication with mixed-source component rights
 license_id: US-Gov-Public-Domain-17USC105
 attribution_text: >-

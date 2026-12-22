@@ -6,11 +6,10 @@ name: Ingest feed
         description: Feed ID
         required: true
         type: string
-      cadence:
-        description: Feed schedule profile
-        default: daily
-        type: choice
-        options: [daily, weekly, monthly]
+      profile:
+        description: Optional publisher resource profile
+        default: ''
+        type: string
       only_resource:
         description: Optional resource ID or prefix
         default: ''
@@ -32,9 +31,9 @@ name: Ingest feed
       feed:
         required: true
         type: string
-      cadence:
-        default: daily
-        type: string
+      due_only:
+        default: false
+        type: boolean
       only_resource:
         default: ''
         type: string
@@ -104,10 +103,22 @@ jobs:
           enable-cache: false
       - name: Install locked dependencies
         run: uv sync --locked --extra cloud
-      - name: Ingest and verify archive
+      - name: Select credentials declared by the feed
+        id: authorization
         env:
           FEED: ${{ inputs.feed }}
-          CADENCE: ${{ inputs.cadence }}
+          GIE_API_KEY: ${{ secrets.GIE_API_KEY != '' && 'configured' || '' }}
+        run: |
+          names=$(uv run --no-sync rawvault list-feeds --format json --enabled-only | \
+            jq -ec --arg feed "$FEED" '.[] | select(.feed_id == $feed and
+              (.license_review_required | not)) | .credential_env_vars')
+          printf 'names=%s\n' "$names" >> "$GITHUB_OUTPUT"
+      - name: Ingest and verify archive
+        id: ingestion
+        env:
+          FEED: ${{ inputs.feed }}
+          PROFILE: ${{ inputs.profile }}
+          DUE_ONLY: ${{ inputs.due_only }}
           ONLY_RESOURCE: ${{ inputs.only_resource }}
           MAX_BYTES: ${{ inputs.max_bytes }}
           FORCE_FULL_FETCH: ${{ inputs.force_full_fetch }}
@@ -118,9 +129,9 @@ jobs:
           VAULT_CLOUD_ACCESS_KEY_ID: ${{ secrets.VAULT_CLOUD_ACCESS_KEY_ID }}
           VAULT_CLOUD_SECRET_ACCESS_KEY: ${{ secrets.VAULT_CLOUD_SECRET_ACCESS_KEY }}
           VAULT_CLOUD_ENDPOINT: ${{ secrets.VAULT_CLOUD_ENDPOINT }}
-          DATA_GOV_SG_API_KEY: ${{ inputs.feed == 'sg_acra_col2' && (secrets.SG_API_KEY || secrets.DATA_GOV_SG_API_KEY) || '' }}
-          GIE_API_KEY: ${{ inputs.feed == 'gie_agsi_alsi' && secrets.GIE_API_KEY || '' }}
-          HEALTHCHECKS_PING_URL: ${{ secrets[format('HEALTHCHECKS_{0}_PING_URL', inputs.feed)] || secrets.HEALTHCHECKS_PING_URL }}
+          DATA_GOV_SG_API_KEY: ${{ contains(fromJSON(steps.authorization.outputs.names), 'DATA_GOV_SG_API_KEY') && (secrets.SG_API_KEY || secrets.DATA_GOV_SG_API_KEY) || '' }}
+          GIE_API_KEY: ${{ contains(fromJSON(steps.authorization.outputs.names), 'GIE_API_KEY') && secrets.GIE_API_KEY || '' }}
+          HEALTHCHECKS_PING_URL: ${{ !inputs.due_only && (secrets[format('HEALTHCHECKS_{0}_PING_URL', inputs.feed)] || secrets.HEALTHCHECKS_PING_URL) || '' }}
         run: |
           if [[ "$VAULT_STORAGE_MODE" != s3_compat ]]; then
             echo "::error::Set VAULT_STORAGE_MODE=s3_compat before ingest."
@@ -138,10 +149,13 @@ jobs:
             echo "::error::Invalid feed ID or byte ceiling."
             exit 1
           fi
-          uv run --no-sync rawvault list-feeds --format json --enabled-only \
-            --cadence "$CADENCE" | jq -e --arg feed "$FEED" \
-            'any(.[]; .feed_id == $feed and (.license_review_required | not))' >/dev/null
-          args=(--feed "$FEED" --cadence "$CADENCE")
+          args=(--feed "$FEED")
+          if [[ "$DUE_ONLY" == true ]]; then
+            args+=(--due-only)
+          fi
+          if [[ -n "$PROFILE" ]]; then
+            args+=(--profile "$PROFILE")
+          fi
           if [[ -n "$ONLY_RESOURCE" ]]; then
             args+=(--only-resource "$ONLY_RESOURCE")
           fi
@@ -155,7 +169,7 @@ jobs:
           status=0
           uv run --no-sync rawvault run "${args[@]}" >"$event" || status=$?
           if [[ -s "$event" ]]; then
-            jq -c '{feed_id, run_id, status, ledger_written, checked_at:.finished_at,
+            jq -c '{feed_id, run_id, status, ledger_written, checked_at:.finished_at, probe_state,
               resources:(.observations | length),
               archive_bytes:([.observations[] | select(.status == "archived")
                 | .size] | add // 0),
@@ -170,6 +184,10 @@ jobs:
           if [[ "$status" != 0 ]]; then
             exit "$status"
           fi
+          if jq -e '.status == "not_due"' "$event" >/dev/null; then
+            exit 0
+          fi
+          printf 'ran=true\n' >> "$GITHUB_OUTPUT"
           if [[ "$VERIFY_FULL_HASH" == true ]]; then
             jq -e 'any(.observations[];
               .status == "archived" or .status == "verified" or
@@ -180,7 +198,7 @@ jobs:
               bytes:.size,sha256:$sha}] | unique' "$event"
           fi
       - name: Copy verified objects to the optional cold mirror
-        if: vars.VAULT_MIRROR_BUCKET != ''
+        if: steps.ingestion.outputs.ran == 'true' && vars.VAULT_MIRROR_BUCKET != ''
         env:
           VAULT_CLOUD_BUCKET: ${{ vars.VAULT_CLOUD_BUCKET }}
           VAULT_CLOUD_REGION: ${{ vars.VAULT_CLOUD_REGION || 'auto' }}

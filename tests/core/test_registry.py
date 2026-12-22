@@ -20,7 +20,7 @@ class _SyntheticContext:
     def __init__(self, feed: rawvault.config.FeedConfig) -> None:
         self.config = feed
         self.settings = rawvault.config.Settings()
-        self.cadence = "daily"
+        self.profile: str | None = None
         self.requested: list[str] = []
 
     def get_json(
@@ -146,8 +146,17 @@ def test_strict_yaml_and_host_boundaries(tmp_path: pathlib.Path) -> None:
     declaration, _ = rawvault.scaffold.new_feed(tmp_path, "synthetic_config")
     original = declaration.read_text(encoding="utf-8")
     for invalid in (
-        original + "freshness_hours: 100\n",
-        original.replace("freshness_hours: 24", 'freshness_hours: "24"'),
+        original + "change_warn_hours: 100\n",
+        original.replace("change_warn_hours: 72", 'change_warn_hours: "72"'),
+        original.replace(
+            "max_probe_interval_hours: 24", "max_probe_interval_hours: 5"
+        ),
+        original.replace(
+            "probe_backoff_factor: 1.5", "probe_backoff_factor: 0.9"
+        ),
+        original.replace(
+            "backstop_full_fetch_hours: null", "backstop_full_fetch_hours: 2.5"
+        ),
         original.replace("example.org/sample", "example.org.other.net/sample"),
         original + "required_env_vars: [VAULT_CLOUD_SECRET_ACCESS_KEY]\n",
     ):

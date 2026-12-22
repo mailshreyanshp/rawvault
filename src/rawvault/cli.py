@@ -16,6 +16,7 @@ import rawvault.config
 import rawvault.dashboard
 import rawvault.ledger
 import rawvault.net
+import rawvault.polling
 import rawvault.registry
 import rawvault.runner
 import rawvault.scaffold
@@ -89,7 +90,6 @@ def validate_feeds(ctx: typer.Context) -> None:
 def list_feeds(
     ctx: typer.Context,
     format: Annotated[str, typer.Option()] = "text",
-    cadence: Annotated[str | None, typer.Option()] = None,
     enabled_only: Annotated[bool, typer.Option()] = False,
 ) -> None:
     """List discovered feeds or emit a JSON array for workflow matrices."""
@@ -99,14 +99,20 @@ def list_feeds(
             "feed_id": feed.feed_id,
             "tier": feed.tier,
             "tags": feed.tags,
-            "cadence": feed.cadence,
+            "profiles": feed.profiles,
+            "credential_env_vars": feed.required_env_vars
+            + feed.optional_env_vars,
             "pattern": feed.pattern,
             "enabled": feed.is_enabled(os.environ),
             "license_review_required": feed.license_review_required,
+            "min_probe_interval_hours": feed.min_probe_interval_hours,
+            "max_probe_interval_hours": feed.max_probe_interval_hours,
+            "probe_backoff_factor": feed.probe_backoff_factor,
+            "backstop_full_fetch_hours": feed.backstop_full_fetch_hours,
+            "change_warn_hours": feed.change_warn_hours,
         }
         for feed in feeds.values()
         if (not enabled_only or feed.is_enabled(os.environ))
-        and (cadence is None or cadence in feed.cadence)
     ]
     if format == "json":
         _json(rows)
@@ -117,6 +123,81 @@ def list_feeds(
             typer.echo(f"{columns}\t{tags}" if tags else columns)
     else:
         raise typer.BadParameter("format must be text or json")
+
+
+def _replay_catalog(
+    vault: pathlib.Path, settings: rawvault.config.Settings
+) -> dict[str, int]:
+    cloud = rawvault.runner.cloud_backend(settings)
+    if cloud is not None:
+        rawvault.storage.s3_compat.fetch_ledger(cloud, vault)
+    return rawvault.catalog.rebuild(vault)
+
+
+def _probe_row(
+    feed: rawvault.config.FeedConfig,
+    state: rawvault.ledger.ProbeState,
+    now: datetime.datetime,
+) -> dict[str, object]:
+    due_at = rawvault.polling.deadline(feed, state)
+    return {
+        **state.model_dump(mode="json"),
+        "feed_id": feed.feed_id,
+        "enabled": feed.is_enabled(os.environ),
+        "license_review_required": feed.license_review_required,
+        "credential_env_vars": feed.required_env_vars + feed.optional_env_vars,
+        "due": due_at is None or due_at <= now,
+        "next_probe_due_at": due_at.isoformat() if due_at is not None else None,
+        "change_warning": rawvault.polling.change_warning(
+            feed, state.last_changed_at, now
+        ),
+        "change_warn_hours": feed.change_warn_hours,
+    }
+
+
+@app.command("due-feeds")
+def due_feeds(
+    ctx: typer.Context,
+    now: Annotated[str | None, typer.Option()] = None,
+    format: Annotated[str, typer.Option()] = "text",
+    include_disabled: Annotated[bool, typer.Option()] = False,
+) -> None:
+    """List feeds whose persisted adaptive probe deadline has arrived."""
+    if format not in {"json", "text"}:
+        raise typer.BadParameter("format must be text or json")
+    try:
+        at = (
+            rawvault.ledger.parse_time(now)
+            if now
+            else datetime.datetime.now(datetime.UTC)
+        )
+    except ValueError:
+        raise typer.BadParameter(
+            "now must be an ISO timestamp with timezone"
+        ) from None
+    root, vault, settings = _settings(ctx)
+    feeds = rawvault.registry.discover(root)
+    _replay_catalog(vault, settings)
+    states = rawvault.catalog.read_probe_states(vault)
+    rows = []
+    for feed in feeds.values():
+        if not include_disabled and (
+            not feed.is_enabled(os.environ) or feed.license_review_required
+        ):
+            continue
+        row = _probe_row(
+            feed, states.get(feed.feed_id) or rawvault.ledger.ProbeState(), at
+        )
+        if row["due"]:
+            rows.append(row)
+    if format == "json":
+        _json(rows)
+    else:
+        for row in rows:
+            eligible = row["enabled"] and not row["license_review_required"]
+            state = "due" if eligible else "excluded"
+            deadline = row["next_probe_due_at"] or "never_checked"
+            typer.echo(f"{row['feed_id']}\t{state}\t{deadline}")
 
 
 @app.command("new-feed")
@@ -145,7 +226,7 @@ def check_connections(
     feed: Annotated[str | None, typer.Option()] = None,
     format: Annotated[str, typer.Option()] = "text",
 ) -> None:
-    """Probe discovery for each declared cadence and report HTTP evidence."""
+    """Probe discovery for each publisher profile and report HTTP evidence."""
     root, vault, settings = _settings(ctx)
     feeds = rawvault.registry.discover(root)
     if feed and feed not in feeds:
@@ -165,14 +246,16 @@ def check_connections(
                     "feed requires a configured credential"
                 )
             continue
-        for cadence in declaration.cadence or ("daily",):
+        for profile in declaration.profiles or (None,):
             outcome = rawvault.runner.audit(
-                root, vault, settings, declaration, cadence
+                root, vault, settings, declaration, profile
             )
             failed |= outcome.error is not None
             row = {
                 "feed_id": declaration.feed_id,
-                "cadence": cadence,
+                "profile": profile,
+                "enabled": declaration.is_enabled(os.environ),
+                "license_review_required": declaration.license_review_required,
                 "discovery_url": outcome.discovery_url
                 or rawvault.net.canonical_url(declaration.discovery_url),
                 "http_status": outcome.http_status,
@@ -193,23 +276,32 @@ def check_connections(
 def run(
     ctx: typer.Context,
     feed: Annotated[str | None, typer.Option()] = None,
-    cadence: Annotated[str, typer.Option()] = "daily",
+    profile: Annotated[str | None, typer.Option()] = None,
     only_resource: Annotated[str | None, typer.Option()] = None,
     max_bytes: Annotated[int | None, typer.Option(min=1)] = None,
     force_accept_anomaly: Annotated[bool, typer.Option()] = False,
     force_full_fetch: Annotated[bool, typer.Option()] = False,
+    due_only: Annotated[bool, typer.Option()] = False,
 ) -> None:
-    """Ingest one feed or all enabled feeds on the selected cadence."""
+    """Ingest one feed or all enabled feeds with optional deadline checks."""
     root, vault, settings = _settings(ctx)
     feeds = rawvault.registry.discover(root)
     if feed and feed not in feeds:
         raise typer.BadParameter("unknown feed ID")
-    if cadence not in {"daily", "weekly", "monthly"}:
-        raise typer.BadParameter("cadence must be daily, weekly, or monthly")
-    if only_resource and not feed:
-        raise typer.BadParameter("only-resource requires a single feed")
+    if (only_resource or profile) and not feed:
+        raise typer.BadParameter(
+            "resource or profile selection requires a feed"
+        )
+    if (
+        profile is not None
+        and feed is not None
+        and profile not in feeds[feed].profiles
+    ):
+        raise typer.BadParameter("unknown publisher resource profile")
+    if due_only and (only_resource or profile):
+        raise typer.BadParameter("due-only runs must probe the full feed")
     request = rawvault.worker.Request(
-        cadence=cadence,
+        profile=profile,
         only_resource=only_resource,
         max_bytes=max_bytes,
         force_accept_anomaly=force_accept_anomaly,
@@ -220,7 +312,7 @@ def run(
         selected = declaration.feed_id == feed or (
             feed is None
             and declaration.is_enabled(os.environ)
-            and cadence in declaration.cadence
+            and not declaration.license_review_required
         )
         if not selected:
             continue
@@ -228,7 +320,25 @@ def run(
             os.environ
         ):
             raise typer.BadParameter("feed requires a configured credential")
-        event = rawvault.runner.run(root, vault, settings, declaration, request)
+        if due_only and (
+            not declaration.is_enabled(os.environ)
+            or declaration.license_review_required
+        ):
+            raise typer.BadParameter("feed is excluded from automatic probes")
+        try:
+            event = rawvault.runner.run(
+                root, vault, settings, declaration, request, due_only=due_only
+            )
+        except rawvault.runner.NotDueError:
+            _json(
+                {
+                    "feed_id": declaration.feed_id,
+                    "status": "not_due",
+                    "ledger_written": False,
+                    "observations": [],
+                }
+            )
+            continue
         _json(
             {
                 **event.model_dump(mode="json"),
@@ -246,10 +356,7 @@ def run(
 def rebuild_catalog(ctx: typer.Context) -> None:
     """Rebuild all derived outputs from the immutable ledger."""
     _, vault, settings = _settings(ctx)
-    cloud = rawvault.runner.cloud_backend(settings)
-    if cloud is not None:
-        rawvault.storage.s3_compat.fetch_ledger(cloud, vault)
-    _json(rawvault.catalog.rebuild(vault))
+    _json(_replay_catalog(vault, settings))
 
 
 @app.command("verify-vault")
@@ -284,9 +391,24 @@ def verify_vault(
 @app.command()
 def status(ctx: typer.Context) -> None:
     """Show record counts and archive metadata for the local ledger."""
-    _, vault, _ = _settings(ctx)
-    counts = rawvault.catalog.rebuild(vault)
-    _json({**counts, "freshness": rawvault.catalog.freshness(vault)})
+    root, vault, settings = _settings(ctx)
+    counts = _replay_catalog(vault, settings)
+    states = rawvault.catalog.read_probe_states(vault)
+    now = datetime.datetime.now(datetime.UTC)
+    feeds = rawvault.config.load_feeds(root)
+    rows = [
+        _probe_row(
+            feed, states.get(feed.feed_id) or rawvault.ledger.ProbeState(), now
+        )
+        for feed in feeds.values()
+    ]
+    _json(
+        {
+            **counts,
+            "freshness": rawvault.catalog.freshness(vault),
+            "probes": rows,
+        }
+    )
 
 
 @app.command("build-status-page")

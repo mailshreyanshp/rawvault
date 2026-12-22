@@ -23,7 +23,7 @@ class Request(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(strict=True, frozen=True, extra="forbid")
 
     state: tuple[rawvault.contracts.FeedStateSnapshot, ...] = ()
-    cadence: str = "daily"
+    profile: str | None = None
     only_resource: str | None = None
     max_bytes: int | None = None
     force_accept_anomaly: bool = False
@@ -42,6 +42,7 @@ class Outcome(pydantic.BaseModel):
     hosts: tuple[str, ...] = ()
     discovery_url: str | None = None
     targets: int = 0
+    retry_after: str | None = None
 
 
 class Context:
@@ -57,7 +58,7 @@ class Context:
         """Bind a feed declaration, state snapshot and scoped client."""
         self.settings = settings
         self.config = config
-        self.cadence = request.cadence
+        self.profile = request.profile
         self.discovery_url: str | None = None
         self._state = {entry.resource_id: entry for entry in request.state}
         self._client = client
@@ -145,7 +146,7 @@ def _unchanged(
 
 
 def _backstop_due(
-    previous: rawvault.contracts.FeedStateSnapshot, hours: float | None
+    previous: rawvault.contracts.FeedStateSnapshot, hours: int | None
 ) -> bool:
     if hours is None:
         return False
@@ -340,6 +341,8 @@ def _process(
 ) -> Outcome:
     settings = rawvault.config.load_settings(root)
     config, adapter = rawvault.registry.load(root, feed_id)
+    if request.profile is not None and request.profile not in config.profiles:
+        return Outcome(error="Unknown publisher resource profile")
     missing = [
         name for name in config.required_env_vars if not os.environ.get(name)
     ]
@@ -357,11 +360,18 @@ def _process(
         try:
             targets = tuple(adapter.discover(context))
         except rawvault.net.NetworkError as error:
+            retry_at = None
+            if error.retry_after is not None:
+                now = datetime.datetime.now(datetime.UTC)
+                retry_at = (
+                    now + datetime.timedelta(seconds=error.retry_after)
+                ).isoformat()
             return Outcome(
                 error=str(error),
                 http_status=error.status,
                 hosts=client.hops,
                 discovery_url=context.discovery_url,
+                retry_after=retry_at,
             )
         except (ValueError, KeyError, TypeError) as error:
             return Outcome(

@@ -1,5 +1,6 @@
 """Exercise conditional polling, backstop verification and ledger retention."""
 
+import datetime
 import hashlib
 import json
 import pathlib
@@ -48,7 +49,7 @@ class _Origin:
         )
 
 
-def _feed(backstop: float | None = None) -> rawvault.config.FeedConfig:
+def _feed(backstop: int | None = None) -> rawvault.config.FeedConfig:
     return rawvault.config.FeedConfig(
         feed_id="synthetic_poll",
         pattern="direct_file",
@@ -118,7 +119,10 @@ def test_head_skips_and_changed_validator_commits(
     check.assertEqual(origin.methods, ["GET", "HEAD"])
     check.assertEqual(skip.observations[0].status, "unchanged")
     check.assertIn("probe:head", skip.observations[0].tags)
-    check.assertFalse((tmp_path / rawvault.ledger.event_key(skip)).exists())
+    skip_key = rawvault.ledger.event_key(skip)
+    saved = rawvault.ledger.read(tmp_path / skip_key, skip_key)
+    check.assertEqual(saved.observations, ())
+    check.assertEqual(saved.probe_state, skip.probe_state)
     check.assertEqual(len(rawvault.catalog.blobs(tmp_path)), 1)
     state = rawvault.catalog.read_state(tmp_path, feed.feed_id)["resource"]
     check.assertEqual(state.last_checked_at, first.finished_at)
@@ -171,7 +175,7 @@ def test_expired_backstop_hashes_without_duplicate_blob(
 ) -> None:
     """Hash identical bytes unconditionally and advance only the check time."""
     check = unittest.TestCase()
-    feed = _feed(backstop=24.0)
+    feed = _feed(backstop=24)
     digest = _seed(tmp_path, feed)
     result = _run(tmp_path, feed)
     check.assertEqual(origin.methods, ["GET"])
@@ -186,10 +190,10 @@ def test_expired_backstop_hashes_without_duplicate_blob(
     check.assertEqual(state["last_full_fetch_at"], result.finished_at)
 
 
-def test_one_durable_unchanged_check_per_utc_day(
+def test_unchanged_polls_keep_only_one_set_of_observations_per_day(
     tmp_path: pathlib.Path, origin: _Origin
 ) -> None:
-    """Checkpoint today's first cheap match and discard a same-day repeat."""
+    """Record each deadline with one set of resource rows per UTC day."""
     check = unittest.TestCase()
     feed = _feed()
     _seed(tmp_path, feed)
@@ -197,40 +201,162 @@ def test_one_durable_unchanged_check_per_utc_day(
     second = _run(tmp_path, feed)
     check.assertEqual(origin.methods, ["HEAD", "HEAD"])
     check.assertTrue((tmp_path / rawvault.ledger.event_key(first)).exists())
-    check.assertFalse((tmp_path / rawvault.ledger.event_key(second)).exists())
+    key = rawvault.ledger.event_key(second)
+    saved = rawvault.ledger.read(tmp_path / key, key)
+    check.assertEqual(saved.observations, ())
+    probe = rawvault.catalog.read_probe_states(tmp_path)[feed.feed_id]
+    check.assertEqual(probe.last_checked_at, second.finished_at)
+    check.assertEqual(probe.last_success_at, second.finished_at)
+    check.assertEqual(probe.consecutive_unchanged_polls, 2)
     state = rawvault.catalog.freshness(tmp_path)[0]
     check.assertEqual(state["last_checked_at"], first.finished_at)
     check.assertEqual(state["last_changed_at"], _OLD_TIME)
 
 
-def test_empty_feed_matrix_is_guarded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep every planner's ingest job conditional on a nonempty matrix."""
+def test_probe_backoff_resets_and_replays(
+    tmp_path: pathlib.Path, origin: _Origin
+) -> None:
+    """Cap five quiet probes, rebuild from ledger, and reset on a correction."""
+    check = unittest.TestCase()
+    feed = _feed()
+    vault = tmp_path / "data"
+    result = _run(vault, feed)
+    for count, interval in enumerate((9, 14, 21, 24, 24), 1):
+        result = _run(vault, feed)
+        state = rawvault.catalog.read_probe_states(vault)[feed.feed_id]
+        check.assertEqual(state.consecutive_unchanged_polls, count)
+        check.assertEqual(state.current_probe_interval_hours, interval)
+        due = rawvault.ledger.parse_time(state.next_probe_due_at or "")
+        at = rawvault.ledger.parse_time(result.finished_at)
+        check.assertEqual(due - at, datetime.timedelta(hours=interval))
+    before = rawvault.catalog.read_probe_states(vault)
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/settings.yaml").write_text("{}\n", encoding="utf-8")
+    (vault / "catalog.db").unlink()
+    result_cli = typer.testing.CliRunner().invoke(
+        rawvault.cli.app, ["--root", str(tmp_path), "rebuild-catalog"]
+    )
+    check.assertEqual(result_cli.exit_code, 0, result_cli.output)
+    check.assertEqual(rawvault.catalog.read_probe_states(vault), before)
+    origin.etag = '"correction"'
+    origin.content = b"id,value\n1,new\n"
+    result = _run(vault, feed)
+    state = rawvault.catalog.read_probe_states(vault)[feed.feed_id]
+    check.assertEqual(state.last_changed_at, result.finished_at)
+    check.assertEqual(state.consecutive_unchanged_polls, 0)
+    check.assertEqual(state.current_probe_interval_hours, 6)
+    check.assertEqual(state.outcome, "changed")
+    check.assertEqual(len(rawvault.catalog.blobs(vault)), 2)
+    methods = list(origin.methods)
+    with check.assertRaises(rawvault.runner.NotDueError):
+        rawvault.runner.run(
+            vault,
+            vault,
+            rawvault.config.Settings(min_free_bytes=0),
+            feed,
+            rawvault.worker.Request(),
+            due_only=True,
+        )
+    check.assertEqual(origin.methods, methods)
+
+
+def test_failure_deadline_preserves_other_feed_and_retry_after(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Persist discovery failures with server cooldown and independent state."""
+    check = unittest.TestCase()
+    monkeypatch.delenv("VAULT_STORAGE_MODE", raising=False)
+    feed = _feed()
+    operator_due = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
+        hours=30
+    )
+    monkeypatch.setattr(
+        rawvault.runner,
+        "_worker",
+        lambda *_: rawvault.worker.Outcome(
+            error="Upstream HTTP 429", retry_after=operator_due.isoformat()
+        ),
+    )
+    _run(tmp_path, feed)
+    second = _run(tmp_path, feed)
+    states = rawvault.catalog.read_probe_states(tmp_path)
+    state = states[feed.feed_id]
+    check.assertEqual(state.outcome, "probe_failure")
+    check.assertEqual(state.consecutive_failures, 2)
+    check.assertEqual(state.current_probe_interval_hours, 9)
+    check.assertEqual(state.next_probe_due_at, operator_due.isoformat())
+    check.assertIsNone(state.last_success_at)
+    check.assertEqual(state.last_checked_at, second.finished_at)
+    check.assertEqual(set(states), {feed.feed_id})
+
+
+def test_empty_feed_matrix_is_guarded(
+    tmp_path: pathlib.Path, origin: _Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Return an empty plan before the frontier, then include due feeds."""
     check = unittest.TestCase()
     cli = typer.testing.CliRunner()
-    monkeypatch.setattr(rawvault.registry, "discover", lambda _: {})
-    for cadence in ("daily", "weekly", "monthly"):
-        filename = _ROOT / f".github/workflows/schedule-{cadence}.yml"
-        doc = yaml.safe_load(filename.read_text(encoding="utf-8"))
-        step = next(
-            step
-            for step in doc["jobs"]["plan"]["steps"]
-            if step.get("id") == "matrix"
-        )
-        check.assertIn("length > 0", step["run"])
-        check.assertEqual(
-            doc["jobs"]["ingest"]["if"],
-            "needs.plan.outputs.scheduled == 'true'",
-        )
-        result = cli.invoke(
-            rawvault.cli.app,
-            [
-                "list-feeds",
-                "--format",
-                "json",
-                "--enabled-only",
-                "--cadence",
-                cadence,
-            ],
-        )
-        check.assertEqual(result.exit_code, 0, result.output)
-        check.assertEqual(json.loads(result.output), [])
+    feed = _feed()
+    disabled = feed.model_copy(update={"feed_id": "disabled", "enabled": False})
+    held = feed.model_copy(
+        update={"feed_id": "held", "license_review_required": True}
+    )
+    monkeypatch.setattr(
+        rawvault.registry,
+        "discover",
+        lambda _: {item.feed_id: item for item in (feed, disabled, held)},
+    )
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/settings.yaml").write_text("{}\n", encoding="utf-8")
+    event = _run(tmp_path / "data", feed)
+    filename = _ROOT / ".github/workflows/poll-feeds.yml"
+    doc = yaml.safe_load(filename.read_text(encoding="utf-8"))
+    step = next(
+        step
+        for step in doc["jobs"]["plan"]["steps"]
+        if step.get("id") == "matrix"
+    )
+    check.assertIn("rawvault due-feeds", step["run"])
+    check.assertIn("length > 0", step["run"])
+    check.assertEqual(
+        doc["jobs"]["ingest"]["if"], "needs.plan.outputs.scheduled == 'true'"
+    )
+    args = ["--root", str(tmp_path), "due-feeds", "--format", "json", "--now"]
+    result = cli.invoke(rawvault.cli.app, [*args, event.finished_at])
+    check.assertEqual(result.exit_code, 0, result.output)
+    check.assertEqual(json.loads(result.output), [])
+    result = cli.invoke(
+        rawvault.cli.app, [*args, event.finished_at, "--include-disabled"]
+    )
+    check.assertEqual(result.exit_code, 0, result.output)
+    check.assertEqual(
+        [row["feed_id"] for row in json.loads(result.output)],
+        ["disabled", "held"],
+    )
+    state = rawvault.catalog.read_probe_states(tmp_path / "data")[feed.feed_id]
+    result = cli.invoke(
+        rawvault.cli.app, [*args, state.next_probe_due_at or ""]
+    )
+    check.assertEqual(result.exit_code, 0, result.output)
+    check.assertEqual(
+        [row["feed_id"] for row in json.loads(result.output)], [feed.feed_id]
+    )
+
+
+def test_core_and_workflows_derive_feed_names_from_config() -> None:
+    """Reject fixed feed IDs and obsolete workflow routes in shared code."""
+    feeds = rawvault.config.load_feeds(_ROOT)
+    paths = [
+        *(_ROOT / "src/rawvault").glob("*.py"),
+        *(_ROOT / ".github/workflows").glob("*.yml"),
+    ]
+    check = unittest.TestCase()
+    for path in paths:
+        source = path.read_text(encoding="utf-8")
+        for name in (
+            *feeds,
+            "schedule-daily",
+            "schedule-weekly",
+            "schedule-monthly",
+        ):
+            check.assertNotIn(name, source, str(path))

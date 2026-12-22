@@ -2,11 +2,14 @@ feed_id: denver_biz_lic
 pattern: direct_file
 group: lightweight
 tags: [speculative, latent_value]
-cadence: [monthly]
+min_probe_interval_hours: 12
+max_probe_interval_hours: 48
+probe_backoff_factor: 1.5
+backstop_full_fetch_hours: null
 discovery_url: https://data.colorado.gov/api/views/s9wt-dsfz.json
 allowed_hosts: [data.colorado.gov]
 api_authorized: Colorado Information Marketplace publishes this Socrata metadata and bulk export.
-freshness_hours: 960
+change_warn_hours: 960
 min_bytes: 64
 max_bytes: 67108864
 license: Public Domain (Colorado Information Marketplace dataset)

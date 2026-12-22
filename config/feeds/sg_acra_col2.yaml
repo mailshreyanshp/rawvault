@@ -2,7 +2,10 @@ feed_id: sg_acra_col2
 pattern: multi_step_download
 tier: heavy
 enabled: true
-cadence: [monthly]
+min_probe_interval_hours: 12
+max_probe_interval_hours: 48
+probe_backoff_factor: 1.5
+backstop_full_fetch_hours: null
 discovery_url: https://api-production.data.gov.sg/v2/public/api/collections/2/metadata?withDatasetMetadata=true
 allowed_hosts:
   - api-production.data.gov.sg
@@ -16,7 +19,7 @@ allow_keyless_fallback: true
 worker_timeout: 3600.0
 min_bytes: 32
 max_bytes: 536870912
-freshness_hours: 960
+change_warn_hours: 960
 license: Singapore Open Data Licence
 primary_keys: [uen]
 pii_classification: public_register_entity_names_and_registered_addresses

@@ -36,4 +36,5 @@ jobs:
           uv run --locked --no-sync pytest -q -m 'not live'
           uv run --locked --no-sync rawvault doctor
           uv run --locked --no-sync rawvault list-feeds
+          uv run --locked --no-sync rawvault due-feeds --format json
           uv run --locked --no-sync rawvault status

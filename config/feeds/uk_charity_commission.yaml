@@ -1,14 +1,16 @@
 feed_id: uk_charity_commission
 pattern: direct_file
 tier: lightweight
-cadence: [daily]
+min_probe_interval_hours: 6
+max_probe_interval_hours: 18
+probe_backoff_factor: 1.5
 discovery_url: https://register-of-charities.charitycommission.gov.uk/register/full-register-download
 allowed_hosts:
   - register-of-charities.charitycommission.gov.uk
   - ccewuksprdoneregsadata1.blob.core.windows.net
 respect_robots: true
 max_bytes: 314572800
-freshness_hours: 30
+change_warn_hours: 30
 probe_head: true
 backstop_full_fetch_hours: 168
 license: UK Open Government Licence v3.0

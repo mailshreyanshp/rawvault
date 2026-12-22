@@ -37,7 +37,6 @@ _ACTIONS_URL = re.compile(
     r"[a-zA-Z0-9_.-]+/actions/runs/[0-9]+"
 )
 _FEED = re.compile(r"[a-z][a-z0-9_]{1,48}")
-_CADENCES = frozenset({"daily", "weekly", "monthly"})
 _NETWORK_LOG_LOCK = threading.Lock()
 
 
@@ -229,15 +228,15 @@ def _broken(rows: object) -> set[tuple[str, str]]:
             if not isinstance(row, dict):
                 continue
             feed = row.get("feed_id")
-            cadence = row.get("cadence")
+            profile = row.get("profile") or ""
             if (
                 isinstance(feed, str)
                 and _FEED.fullmatch(feed)
-                and isinstance(cadence, str)
-                and cadence in _CADENCES
+                and isinstance(profile, str)
+                and (not profile or _FEED.fullmatch(profile))
                 and row.get("error")
             ):
-                failures.add((feed, cadence))
+                failures.add((feed, profile))
     return failures
 
 
@@ -248,11 +247,23 @@ def endpoint_message(
     failures = _broken(current)
     if not failures:
         return "Endpoint audit failed without a failed endpoint record."
+    disabled = set()
+    if isinstance(current, list):
+        disabled = {
+            row["feed_id"]
+            for row in current
+            if isinstance(row, dict)
+            and isinstance(row.get("feed_id"), str)
+            and (
+                row.get("enabled") is False
+                or row.get("license_review_required") is True
+            )
+        }
     newly_broken = sorted(failures.difference(_broken(previous)))
     endpoints = [
-        f"{feed} ({cadence})"
-        for feed, cadence in newly_broken
-        if feed not in excluded
+        f"{feed} ({profile})" if profile else feed
+        for feed, profile in newly_broken
+        if feed not in excluded and feed not in disabled
     ]
     return (
         "Newly broken endpoints: " + ", ".join(endpoints) if endpoints else None
@@ -268,11 +279,8 @@ def _ingest_message(feed: str, report_data: object) -> str:
             isinstance(row, dict) and row.get("status") == "quarantined"
             for row in report_data["observations"]
         )
-    subject = (
-        f"Ingest failed for {feed}"
-        if _FEED.fullmatch(feed)
-        else "Ingest failed"
-    )
+    kind = "quarantined" if count else "probe_failure"
+    subject = f"{kind} for {feed}" if _FEED.fullmatch(feed) else kind
     return f"{subject}. Quarantined resources: {count}."
 
 
@@ -309,9 +317,12 @@ def _digest(data: object) -> str:
         counts = str(count) if type(count) is int else "—"
         bytes_now = f"{size:,} B" if type(size) is int else "—"
         change = f"{delta:+,} B" if type(delta) is int else "—"
+        warning = (
+            " · content change lag" if row.get("change_warning") is True else ""
+        )
         lines.append(
             f"{feed} {safe_status} · {counts} runs · {bytes_now} · Δ {change}"
-            f" · changed {changed_at}"
+            f" · changed {changed_at}{warning}"
         )
     return "\n".join(lines)
 
@@ -320,14 +331,31 @@ def main() -> int:
     """Read safe workflow inputs and deliver at most one notification."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "kind", choices=("ingest", "compact", "endpoint", "digest", "test")
+        "kind",
+        choices=(
+            "ingest",
+            "compact",
+            "poll",
+            "endpoint",
+            "digest",
+            "test",
+            "heartbeat",
+        ),
     )
     parser.add_argument("--feed", default="")
     parser.add_argument("--report", type=pathlib.Path)
     parser.add_argument("--previous", type=pathlib.Path)
     parser.add_argument("--exclude", default="")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--phase", choices=("start", "success", "fail"))
     args = parser.parse_args()
+    if args.kind == "heartbeat":
+        if args.phase is None:
+            parser.error("heartbeat requires --phase")
+        if args.dry_run:
+            print("Poller heartbeat preview")
+            return 0
+        return int(not ping("poll_feeds", args.phase, "Poll planner failed"))
     record = _read(args.report)
     message: str | None
     if args.kind == "endpoint":
@@ -337,6 +365,8 @@ def main() -> int:
         message = _ingest_message(args.feed, record)
     elif args.kind == "compact":
         message = "Rawvault catalog compaction failed."
+    elif args.kind == "poll":
+        message = "Rawvault poll planner failed."
     elif args.kind == "digest":
         try:
             message = _digest(record)

@@ -16,6 +16,7 @@ import rawvault.alerts
 import rawvault.config
 import rawvault.contracts
 import rawvault.ledger
+import rawvault.polling
 import rawvault.storage.local
 
 type FeedStatus = Literal["OK", "STALE", "QUARANTINED", "FAILED", "EXCLUDED"]
@@ -40,6 +41,12 @@ class FeedSummary:
     last_checked_at: str | None
     last_success_at: str | None
     last_changed_at: str | None
+    change_warning: bool
+    change_warn_hours: int
+    next_probe_due_at: str | None
+    current_probe_interval_hours: int | None
+    consecutive_unchanged_polls: int
+    probe_outcome: rawvault.ledger.ProbeOutcome | None
     latest_bytes: int | None
     prev_bytes: int | None
     delta_bytes: int | None
@@ -67,6 +74,9 @@ class _State:
     run_failures: int = 0
     runs_last_24h: int = 0
     workflow_url: str | None = None
+    probe: rawvault.ledger.ProbeState = dataclasses.field(
+        default_factory=rawvault.ledger.ProbeState
+    )
 
     def apply(
         self, event: rawvault.ledger.RunEvent, now: datetime.datetime
@@ -116,6 +126,14 @@ class _State:
             self.run_failures = 0
             if not self.faults:
                 self.succeeded = at
+        self.probe = rawvault.polling.replay(self.probe, event)
+        if event.probe_state is not None:
+            self.checked = at
+            self.run_failures = self.probe.consecutive_failures
+            if self.probe.last_success_at is not None:
+                self.succeeded = rawvault.ledger.parse_time(
+                    self.probe.last_success_at
+                )
         self.runs_last_24h += int(at >= now - datetime.timedelta(hours=24))
         if at.date() >= now.date() - datetime.timedelta(days=29):
             date = at.date().isoformat()
@@ -127,18 +145,14 @@ class _State:
             )
             day.latest_bytes = self.latest_bytes
 
-    def _status(
-        self, feed: rawvault.config.FeedConfig, now: datetime.datetime
-    ) -> FeedStatus:
+    def _status(self, feed: rawvault.config.FeedConfig) -> FeedStatus:
         if not feed.enabled or feed.license_review_required:
             return "EXCLUDED"
         if any(status == "quarantined" for status, _ in self.faults.values()):
             return "QUARANTINED"
         if self.run_failures or self.faults:
             return "FAILED"
-        if self.succeeded is None or now - self.succeeded > datetime.timedelta(
-            hours=feed.freshness_hours
-        ):
+        if self.succeeded is None:
             return "STALE"
         return "OK"
 
@@ -160,14 +174,25 @@ class _State:
             and abs(pct) >= threshold
             and not (pct < 0 and self.expected_drop)
         )
+        status = self._status(feed)
+        changed_at = self.changed.isoformat() if self.changed else None
+        probe = self.probe
+        due = rawvault.polling.deadline(feed, probe)
         return FeedSummary(
             feed_id=feed.feed_id,
-            status=self._status(feed, now),
+            status=status,
             last_checked_at=self.checked.isoformat() if self.checked else None,
             last_success_at=self.succeeded.isoformat()
             if self.succeeded
             else None,
-            last_changed_at=self.changed.isoformat() if self.changed else None,
+            last_changed_at=changed_at,
+            change_warning=status != "EXCLUDED"
+            and rawvault.polling.change_warning(feed, changed_at, now),
+            change_warn_hours=feed.change_warn_hours,
+            next_probe_due_at=due.isoformat() if due is not None else None,
+            current_probe_interval_hours=probe.current_probe_interval_hours,
+            consecutive_unchanged_polls=probe.consecutive_unchanged_polls,
+            probe_outcome=probe.outcome,
             latest_bytes=self.latest_bytes,
             prev_bytes=self.prev_bytes,
             delta_bytes=delta,
@@ -215,10 +240,19 @@ def _card(row: FeedSummary) -> str:
         if row.size_anomaly
         else ""
     )
+    lag = (
+        '<p class="warning">Content change lag</p>'
+        if row.change_warning
+        else ""
+    )
     fields = (
         ("Last checked (UTC)", row.last_checked_at),
         ("Last success (UTC)", row.last_success_at),
         ("Last changed (UTC)", row.last_changed_at),
+        ("Next probe due (UTC)", row.next_probe_due_at),
+        ("Probe interval (hours)", row.current_probe_interval_hours),
+        ("Consecutive unchanged polls", row.consecutive_unchanged_polls),
+        ("Last probe outcome", row.probe_outcome),
         ("Latest bytes", row.latest_bytes),
         ("Previous bytes", row.prev_bytes),
         ("Change in bytes", row.delta_bytes),
@@ -241,7 +275,7 @@ def _card(row: FeedSummary) -> str:
     return (
         f"<article><h2>{_display(row.feed_id)}</h2>"
         f'<p class="state" data-status="{_display(row.status)}">'
-        f"{_display(row.status)}</p>{anomaly}<dl>{metrics}"
+        f"{_display(row.status)}</p>{lag}{anomaly}<dl>{metrics}"
         f"<dt>Latest workflow run</dt><dd>{run}</dd></dl>"
         "<details><summary>30-day history</summary><table><thead><tr>"
         "<th>UTC date</th><th>Runs</th><th>Failed</th><th>Quarantined</th>"

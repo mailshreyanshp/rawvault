@@ -75,6 +75,7 @@ class FeedStateSnapshot:
     last_validator_scope: str | None = None
     last_url: str | None = None
     last_checked_at: str | None = None
+    last_success_at: str | None = None
     last_changed_at: str | None = None
     last_full_fetch_at: str | None = None
 
@@ -111,8 +112,8 @@ class FeedContext(Protocol):
         """Return the declaration of this feed."""
 
     @property
-    def cadence(self) -> str:
-        """Return the cadence of this run."""
+    def profile(self) -> str | None:
+        """Return an optional publisher resource profile for this run."""
 
     def get_json(
         self,

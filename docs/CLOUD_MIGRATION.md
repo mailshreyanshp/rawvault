@@ -24,7 +24,7 @@ gh secret set VAULT_CLOUD_ENDPOINT
 gh variable set VAULT_CLOUD_BUCKET --body rawvault-prod
 gh variable set VAULT_CLOUD_REGION --body auto
 gh variable set VAULT_STORAGE_MODE --body s3_compat
-gh workflow run ingest-feed.yml -f feed=ca_grants_offered -f cadence=daily -f verify_full_hash=true
+gh workflow run ingest-feed.yml -f feed=ca_grants_offered -f verify_full_hash=true
 gh run list --workflow ingest-feed.yml --limit 3
 ```
 

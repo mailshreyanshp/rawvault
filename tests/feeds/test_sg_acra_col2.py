@@ -34,7 +34,7 @@ class _Context:
             license="Synthetic license",
         )
         self.settings = rawvault.config.Settings()
-        self.cadence = "monthly"
+        self.profile: str | None = None
         self.requests: list[tuple[str, Mapping[str, str] | None]] = []
         sample = json.loads((_FIXTURES / "partition.json").read_text("utf-8"))
         self.partitions = [
@@ -199,7 +199,7 @@ def test_idle_collection_uses_one_request(
         tmp_path,
         fixture.config.feed_id,
         tmp_path,
-        rawvault.worker.Request(cadence="monthly", state=previous),
+        rawvault.worker.Request(state=previous),
     )
     check = unittest.TestCase()
     check.assertEqual(urls, [fixture.config.discovery_url])

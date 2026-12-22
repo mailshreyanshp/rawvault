@@ -36,29 +36,37 @@ class UlsAdapter:
         self, ctx: rawvault.contracts.FeedContext
     ) -> collections.abc.Iterable[rawvault.contracts.FetchTarget]:
         """Accept only allowlisted relative ZIP basenames without traversal."""
-        weekly = ctx.cadence == "weekly"
+        profiles = (ctx.profile,) if ctx.profile else ctx.config.profiles
+        for profile in profiles:
+            yield from self._discover_profile(
+                ctx, complete=profile == "complete"
+            )
+
+    def _discover_profile(
+        self, ctx: rawvault.contracts.FeedContext, *, complete: bool
+    ) -> collections.abc.Iterator[rawvault.contracts.FetchTarget]:
         url = ctx.config.discovery_url
-        limit = ctx.config.options.get("daily_max_bytes", 16_777_216)
+        limit = ctx.config.options.get("delta_max_bytes", 16_777_216)
         if type(limit) is not int or limit <= 0:
-            raise ValueError("daily_max_bytes must be a positive integer")
-        if weekly:
+            raise ValueError("delta_max_bytes must be a positive integer")
+        if complete:
             url = rawvault.discovery.text(
-                ctx.config.options.get("weekly_discovery_url")
+                ctx.config.options.get("complete_discovery_url")
             )
         seen: set[str] = set()
         for link in rawvault.discovery.links(ctx.get_text(url)):
             name = link.href.lower()
-            eligible = name in _COMPLETE if weekly else _DAILY.fullmatch(name)
+            eligible = name in _COMPLETE if complete else _DAILY.fullmatch(name)
             if not eligible or name in seen:
                 continue
             seen.add(name)
-            group = "complete" if weekly else "daily"
+            group = "complete" if complete else "daily"
             yield rawvault.contracts.FetchTarget(
                 resource_id=f"{group}/{name}",
                 url=ctx.join_url(url, link.href),
                 format="zip",
-                max_bytes=ctx.config.max_bytes if weekly else limit,
-                tags=("weekly_complete",) if weekly else ("daily_delta",),
+                max_bytes=ctx.config.max_bytes if complete else limit,
+                tags=("weekly_complete",) if complete else ("daily_delta",),
             )
 
     def resolve(
@@ -83,7 +91,7 @@ class UlsAdapter:
                 if not info.is_dir()
             }
         if names and names <= _COUNTS_ONLY_NAMES:
-            if ctx.cadence != "daily":
+            if target.resource_id.startswith("complete/"):
                 return rawvault.contracts.PostCheckResult(
                     accepted=False, reason="Weekly archive contains only counts"
                 )

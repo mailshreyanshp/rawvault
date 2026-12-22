@@ -1,14 +1,17 @@
 feed_id: sba_7a_504
 pattern: direct_file
 tier: lightweight
-cadence: [monthly]
+min_probe_interval_hours: 12
+max_probe_interval_hours: 48
+probe_backoff_factor: 1.5
+backstop_full_fetch_hours: null
 discovery_url: https://data.sba.gov/dataset/7a-504-foia
 allowed_hosts: [data.sba.gov]
 respect_robots: true
 api_authorized: Publisher's public catalog API, when available
 min_bytes: 1048576
 max_bytes: 629145600
-freshness_hours: 2880
+change_warn_hours: 2880
 license: U.S. Government Works
 pii_classification: may_contain_public_borrower_information
 caveats:

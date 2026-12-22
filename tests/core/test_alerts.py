@@ -162,14 +162,15 @@ class AlertsTest(unittest.TestCase):
 
     def test_endpoint_alert_ignores_known_and_repeated_failures(self) -> None:
         """Page for newly failing endpoints and avoid copying their errors."""
-        rows = [
-            {"feed_id": feed, "cadence": "daily", "error": "upstream secret"}
-            for feed in ("fcc_uls", "still_broken", "newly_broken")
+        rows: list[dict[str, object]] = [
+            {"feed_id": feed, "profile": "fixture", "error": "upstream secret"}
+            for feed in ("excluded_feed", "still_broken", "newly_broken")
         ]
+        rows[0]["enabled"] = False
         self.assertEqual(
-            rawvault.alerts.endpoint_message(rows, rows[:2], {"fcc_uls"}),
-            "Newly broken endpoints: newly_broken (daily)",
+            rawvault.alerts.endpoint_message(rows, rows[1:2], set()),
+            "Newly broken endpoints: newly_broken (fixture)",
         )
         self.assertIsNone(
-            rawvault.alerts.endpoint_message(rows[:2], rows[:2], {"fcc_uls"})
+            rawvault.alerts.endpoint_message(rows[:2], rows[1:2], set())
         )

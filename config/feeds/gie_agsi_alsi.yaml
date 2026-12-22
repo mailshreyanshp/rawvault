@@ -5,11 +5,14 @@ tags: [speculative, latent_value]
 enabled: false
 enabled_with_env: GIE_API_KEY
 optional_env_vars: [GIE_API_KEY]
-cadence: [monthly]
+min_probe_interval_hours: 24
+max_probe_interval_hours: 24
+probe_backoff_factor: 1.5
+backstop_full_fetch_hours: null
 discovery_url: https://agsi.gie.eu/api
 allowed_hosts: [agsi.gie.eu, alsi.gie.eu]
 api_authorized: GIE offers registered public API access to AGSI and ALSI.
-freshness_hours: 72
+change_warn_hours: 72
 rate_per_second: 0.5
 min_bytes: 64
 max_bytes: 4194304

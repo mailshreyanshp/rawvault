@@ -22,7 +22,7 @@ class _Context:
             options={"authority_codes": codes},
         )
         self.settings = rawvault.config.Settings()
-        self.cadence = "daily"
+        self.profile: str | None = None
         self.robots_enforced = False
 
     def get_text(

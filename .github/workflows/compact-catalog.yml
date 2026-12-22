@@ -77,6 +77,7 @@ jobs:
               paths = [
                   catalog,
                   vault / "state/feed_state.json",
+                  vault / "state/probe_state.json",
                   vault / "index/catalog_index.json",
                   *sorted((vault / "manifests").glob("*.jsonl")),
               ]

@@ -34,7 +34,8 @@ def test_epa_archives_are_discovered_with_individual_caps() -> None:
         (echo.max_bytes, frs.max_bytes), (734_003_200, 629_145_600)
     )
     check.assertTrue(context.config.enabled)
-    check.assertIn("weekly", context.config.cadence)
+    check.assertEqual(context.config.min_probe_interval_hours, 24)
+    check.assertEqual(context.config.max_probe_interval_hours, 72)
     check.assertFalse(context.config.license_review_required)
     check.assertEqual(context.config.pii_classification, "review_required")
     context.get_text.return_value = (

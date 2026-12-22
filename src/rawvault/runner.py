@@ -20,6 +20,7 @@ import rawvault.catalog
 import rawvault.config
 import rawvault.contracts
 import rawvault.ledger
+import rawvault.polling
 import rawvault.storage.base
 import rawvault.storage.local
 import rawvault.storage.replication
@@ -45,6 +46,10 @@ _DENIED_PREFIXES = (
     "LD_",
     "DYLD_",
 )
+
+
+class NotDueError(ValueError):
+    """Indicate that another completed probe moved the deadline."""
 
 
 def worker_environment(
@@ -128,7 +133,7 @@ def audit(
     vault: pathlib.Path,
     settings: rawvault.config.Settings,
     feed: rawvault.config.FeedConfig,
-    cadence: str,
+    profile: str | None,
 ) -> rawvault.worker.Outcome:
     """Probe feed discovery under the same network policy as ingestion."""
     with tempfile.TemporaryDirectory(dir=_staging(vault)) as staging:
@@ -137,7 +142,7 @@ def audit(
             settings,
             feed,
             pathlib.Path(staging),
-            rawvault.worker.Request(audit=True, cadence=cadence),
+            rawvault.worker.Request(audit=True, profile=profile),
         )
 
 
@@ -227,6 +232,8 @@ def run(
     settings: rawvault.config.Settings,
     feed: rawvault.config.FeedConfig,
     request: rawvault.worker.Request,
+    *,
+    due_only: bool = False,
 ) -> rawvault.ledger.RunEvent:
     """Publish one feed's immutable event after verifying its blobs."""
     staging_dir = _staging(vault)
@@ -234,13 +241,20 @@ def run(
         raise OSError("insufficient disk space for a new staging run")
     lock = filelock.FileLock(vault / f".{feed.feed_id}.lock", timeout=0)
     with lock, tempfile.TemporaryDirectory(dir=staging_dir) as staging_name:
-        started_at = datetime.datetime.now(datetime.UTC).isoformat()
         run_id = uuid.uuid4().hex
         staging = pathlib.Path(staging_name)
         cloud = cloud_backend(settings)
         if cloud is not None:
             rawvault.storage.s3_compat.fetch_ledger(cloud, vault)
         rawvault.catalog.rebuild(vault)
+        previous = (
+            rawvault.catalog.read_probe_states(vault).get(feed.feed_id)
+            or rawvault.ledger.ProbeState()
+        )
+        started = datetime.datetime.now(datetime.UTC)
+        due = rawvault.polling.deadline(feed, previous)
+        if due_only and due is not None and due > started:
+            raise NotDueError("Feed is no longer due")
         state = rawvault.catalog.read_state(vault, feed.feed_id)
         request = request.model_copy(update={"state": tuple(state.values())})
         rawvault.alerts.ping(feed.feed_id, "start")
@@ -255,20 +269,30 @@ def run(
             event = rawvault.ledger.RunEvent(
                 feed_id=feed.feed_id,
                 run_id=run_id,
-                started_at=started_at,
+                started_at=started.isoformat(),
                 finished_at=datetime.datetime.now(datetime.UTC).isoformat(),
                 status=_run_status(observations, outcome.error),
                 observations=observations,
                 license=feed.license,
-                freshness_sla_hours=feed.freshness_hours,
+                freshness_sla_hours=feed.change_warn_hours,
                 caveats=feed.caveats,
                 pii_classification=feed.pii_classification or "",
                 license_review_required=feed.license_review_required,
                 error=outcome.error,
                 workflow_run_url=rawvault.alerts.current_actions_url(),
+                full_probe=request.only_resource is None
+                and request.profile is None,
             )
+            if event.full_probe:
+                checkpoint = rawvault.polling.advance(
+                    feed,
+                    event,
+                    previous,
+                    discovery_retry_at=outcome.retry_after,
+                )
+                event = event.model_copy(update={"probe_state": checkpoint})
             saved = _ledger_observations(event, state)
-            published = bool(saved) or event.status != "ok"
+            published = event.full_probe or bool(saved) or event.status != "ok"
             if published:
                 durable = event.model_copy(update={"observations": saved})
                 if cloud is not None:
@@ -318,6 +342,11 @@ def run(
                 "checked_at": event.finished_at,
                 "resources": len(observations),
                 "ledger_written": published,
+                "probe_state": (
+                    event.probe_state.model_dump(mode="json")
+                    if event.probe_state is not None
+                    else None
+                ),
                 "error": outcome.error,
                 "healthcheck_ok": ping_ok,
             },

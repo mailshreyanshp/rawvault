@@ -13,7 +13,6 @@ import yaml
 FeedPattern = Literal[
     "direct_file", "directory_index", "multi_step_download", "paginated_api"
 ]
-Cadence = Literal["daily", "weekly", "monthly"]
 StorageMode = Literal["local", "s3_compat"]
 PositiveInt = Annotated[int, pydantic.Field(gt=0)]
 PositiveFloat = Annotated[float, pydantic.Field(gt=0, allow_inf_nan=False)]
@@ -47,7 +46,26 @@ class ConfigError(ValueError):
     """Identify an invalid settings file or feed declaration."""
 
 
-class Settings(pydantic.BaseModel):
+class ProbePolicy(pydantic.BaseModel):
+    """Define the interval bounds and informational age for archive probes."""
+
+    min_probe_interval_hours: PositiveInt = 6
+    max_probe_interval_hours: PositiveInt = 24
+    probe_backoff_factor: Annotated[
+        float, pydantic.Field(ge=1.0, allow_inf_nan=False)
+    ] = 1.5
+    backstop_full_fetch_hours: PositiveInt | None = None
+    change_warn_hours: PositiveInt = 72
+
+    @pydantic.model_validator(mode="after")
+    def validate_probe_policy(self) -> Self:
+        """Keep the quiet ceiling at or above the politeness floor."""
+        if self.max_probe_interval_hours < self.min_probe_interval_hours:
+            raise ValueError("maximum probe interval is below the minimum")
+        return self
+
+
+class Settings(ProbePolicy):
     """Store immutable core settings shared across feeds and workers."""
 
     model_config = pydantic.ConfigDict(
@@ -92,7 +110,7 @@ class Settings(pydantic.BaseModel):
         return self
 
 
-class FeedConfig(pydantic.BaseModel):
+class FeedConfig(ProbePolicy):
     """Describe one adapter's allowed inputs, schedule and provenance."""
 
     model_config = pydantic.ConfigDict(
@@ -108,7 +126,7 @@ class FeedConfig(pydantic.BaseModel):
     tags: tuple[str, ...] = ()
     enabled: bool = True
     enabled_with_env: str | None = None
-    cadence: tuple[Cadence, ...] = ("daily",)
+    profiles: tuple[str, ...] = ()
     discovery_url: str
     allowed_hosts: tuple[str, ...] = ()
     allowed_host_suffixes: tuple[str, ...] = ()
@@ -119,12 +137,10 @@ class FeedConfig(pydantic.BaseModel):
     max_bytes: PositiveInt | None = None
     worker_timeout: PositiveFloat | None = None
     probe_head: bool = False
-    backstop_full_fetch_hours: PositiveFloat | None = None
     rate_per_second: PositiveFloat | None = None
     rate_limit_env_var: str | None = None
     keyed_rate_per_second: PositiveFloat | None = None
     allow_keyless_fallback: bool = False
-    freshness_hours: PositiveInt = 24
     license: Annotated[str, pydantic.Field(min_length=1)]
     license_id: str | None = None
     attribution_text: str = ""
@@ -140,7 +156,7 @@ class FeedConfig(pydantic.BaseModel):
     )
 
     @pydantic.field_validator(
-        "cadence",
+        "profiles",
         "tags",
         "allowed_hosts",
         "allowed_host_suffixes",
@@ -213,8 +229,12 @@ class FeedConfig(pydantic.BaseModel):
             raise ValueError(
                 "keyless fallback requires a documented public API"
             )
-        if len(set(self.cadence)) != len(self.cadence):
-            raise ValueError("schedule contains a duplicate cadence")
+        if len(set(self.profiles)) != len(self.profiles) or any(
+            not FEED_ID_PATTERN.fullmatch(profile) for profile in self.profiles
+        ):
+            raise ValueError("feed profiles must be distinct identifiers")
+        if self.tier == "heavy" and self.backstop_full_fetch_hours is not None:
+            raise ValueError("full-fetch backstops require a lightweight feed")
         object.__setattr__(self, "options", _freeze(self.options))
         return self
 
@@ -283,11 +303,20 @@ def load_feeds(root: pathlib.Path) -> dict[str, FeedConfig]:
     """Load non-template feed definitions and check worker secret ownership."""
     feeds: dict[str, FeedConfig] = {}
     env_names: set[str] = set()
+    settings = (
+        load_settings(root)
+        if (root / "config/settings.yaml").exists()
+        else Settings()
+    )
+    defaults = settings.model_dump(include=set(ProbePolicy.model_fields))
     for path in sorted((root / "config/feeds").glob("*.yaml")):
         if path.name.startswith("_"):
             continue
         try:
-            feed = FeedConfig.model_validate(_load_yaml(path))
+            data = _load_yaml(path)
+            if isinstance(data, dict):
+                data = {**defaults, **data}
+            feed = FeedConfig.model_validate(data)
         except pydantic.ValidationError as exc:
             raise ConfigError(_validation_summary(path.name, exc)) from None
         if feed.feed_id != path.stem or path.is_symlink():

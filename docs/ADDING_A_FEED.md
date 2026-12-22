@@ -29,9 +29,10 @@ its actual size and excludes it from the normal size baseline.
 Declare exact approved HTTPS hosts, including any verified redirect
 destination. Keep robots enabled for HTML discovery. Put the public API or
 bulk-download permission in `api_authorized` where the pattern requires it.
-Set cadence, byte ceilings, freshness, provenance keys, license and PII
-caveats. The selected cadence can tighten byte ceilings. The system caps
-them further using global settings.
+Set a minimum and maximum probe interval, byte ceilings, provenance keys,
+license and PII caveats. `change_warn_hours` controls informational lag.
+Use a periodic full-fetch backstop only for compact payloads with signals
+that can miss silent edits. Global settings also cap payload bytes.
 
 ```sh
 uv run ruff check
@@ -43,6 +44,6 @@ uv run rawvault check-connections --feed synthetic_archive --format json
 ```
 
 Enable the feed in YAML after checking publisher policy, size, access, and
-retention. Scheduled workflows build their matrices from `list-feeds`. A feed
+retention. The poller builds its matrix from `due-feeds`. A feed
 with `license_review_required: true` needs operator review before scheduled
 ingestion. Keep synthetic fixture and source changes in the commit.

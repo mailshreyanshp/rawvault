@@ -4,12 +4,11 @@ Configure [repository Actions secrets and variables][secrets] in the steps
 below. Notification credentials are available only to core or a notification
 step. Feed subprocesses cannot inherit them.
 
-1. **Set up Healthchecks.io.** Create seven checks on the [free plan][hc-plan],
-   which supports up to 20. Use the same UTC cron as each ingest workflow and
-   start with a two-hour grace period to cover runner delays and long ingests.
-   Use each check's ping URL as the value for its corresponding Actions secret.
+1. **Set up the Healthchecks.io poller heartbeat.** Create a cron check on
+   the [free plan][hc-plan] with `17 */6 * * *` in UTC and a two-hour grace
+   period. Save the ping URL as `HEALTHCHECKS_POLL_FEEDS_PING_URL`.
 
-   To configure all seven from Windows, create a dedicated `rawvault`
+   To configure the check from Windows, use the dedicated `rawvault`
    project, add the project's alert email integration, and create a read/write
    API key on the project's **Settings** page. Then run this in PowerShell
    7 from the repository and enter the key at the masked prompt.
@@ -18,28 +17,18 @@ step. Feed subprocesses cannot inherit them.
    pwsh -NoProfile -File scripts/setup_healthchecks.ps1 -Apply
    ```
 
-   Omit `-Apply` to preview. The script creates missing checks, assigns the
-   dedicated project's existing integrations to new checks, and uploads
-   only the individual ping URLs to GitHub. It skips secret names already
-   configured and reuses matching checks after an interrupted run. Check the
-   project's **Integrations** page to confirm email routing. You can revoke
-   the temporary management key after setup.
+   Omit `-Apply` to preview. The script creates the check, assigns the
+   project's existing integrations and uploads the ping URL to GitHub.
+   It reuses a matching check after interruptions. Check the project's
+   **Integrations** page to confirm email routing and pause the old per-feed
+   cron checks. Adaptive ingestion can leave those older checks overdue.
+   You can revoke the temporary management key after setup.
    [Healthchecks Management API][hc-management]
 
-   | Check | UTC cron | Actions secret |
-   | --- | --- | --- |
-   | California Grants | `17 */6 * * *` | `HEALTHCHECKS_CA_GRANTS_OFFERED_PING_URL` |
-   | openFDA | `17 */6 * * *` | `HEALTHCHECKS_OPENFDA_PING_URL` |
-   | Charity Commission | `17 */6 * * *` | `HEALTHCHECKS_UK_CHARITY_COMMISSION_PING_URL` |
-   | UK FHRS | `17 */6 * * *` | `HEALTHCHECKS_UK_FHRS_PING_URL` |
-   | SBA 7(a)/504 | `43 4 * * *` | `HEALTHCHECKS_SBA_7A_504_PING_URL` |
-   | ACRA collection 2 | `43 4 * * *` | `HEALTHCHECKS_SG_ACRA_COL2_PING_URL` |
-   | EPA ECHO and FRS | `43 3 * * 0` | `HEALTHCHECKS_EPA_ECHO_FRS_PING_URL` |
-
-   Keep `HEALTHCHECKS_PING_URL` unset for independent checks. It is a fallback
-   when a feed-specific URL is absent. Check-in phases are `/start`, success
-   at the check URL, and `/fail` with a short redacted reason. Unchanged runs
-   send success. A missing check-in can catch a cancelled run or lost runner.
+   Scheduled planning sends `/start`, success on a completed plan (including
+   an empty one), or `/fail` with a short redacted reason. The heartbeat
+   catches a missed workflow. Feed probe failures and quarantines page from
+   the ingest job. Manual ingests can use per-feed check-in credentials.
    [Healthchecks ping API][hc-api]
 
 2. **Choose push channels.** Sign in to [ntfy][ntfy-web-app], subscribe to a
@@ -64,8 +53,8 @@ step. Feed subprocesses cannot inherit them.
    satisfies the alert. To use Pushover for every urgent alert, leave the
    ntfy topic unset and use Telegram for the optional digest. Set the Actions
    variable `RAWVAULT_ALERT_EXCLUDED_FEEDS` to a comma-separated list if more
-   known endpoint failures need suppression. `fcc_uls` is already excluded
-   from urgent endpoint paging and stays visible in the audit. Endpoint
+   known endpoint failures need suppression. Disabled and license-gated
+   feeds stay visible in audits and are excluded from urgent paging. Endpoint
    alerts compare each new run with the previous available audit. Start a
    fresh audit dispatch when testing alerts for a new break.
    [Telegram Bot API][telegram]
@@ -131,9 +120,10 @@ The page and JSON include operational metadata only. `last_checked_at` is
 the latest durable check. `last_success_at` is the latest completed poll
 without a feed error or quarantine. `last_changed_at` advances when archive
 content changes. Check, success, and change can occur at different times.
-Quiet polls without a ledger heartbeat may leave the displayed check time
-unchanged. The workflow link points to the most recent recorded Actions run
-and stays blank until a durable event includes one.
+Quiet polls update the displayed check time through a compact ledger
+checkpoint. The page shows the next deadline, interval and unchanged count.
+Content change lag above `change_warn_hours` appears on the dashboard and in
+the silent digest. The workflow link points to the latest recorded run.
 
 Sizes sum the latest archived blob for each resource in the feed. The
 previous size is the preceding archived snapshot when content changed. A

@@ -28,8 +28,9 @@
   change. FCC stays audit-only. The configured header is the descriptive
   `rawvault/0.1 (public-record archival crawler)`.
   [FCC public access files](https://wireless.fcc.gov/uls/documentation/pa_intro24.pdf) · [Robots Exclusion Protocol](https://www.rfc-editor.org/rfc/rfc9309.html#section-2.3.1.3)
-- Per-feed tier and cadence guide scheduling and operator planning. Heavy
-  weekly EPA, FCC and Singapore runs need actual-duration observations.
+- Per-feed intervals control eligibility. Tier describes download size and
+  operator capacity. Heavy EPA, FCC and Singapore runs need actual-duration
+  observations.
 - Archive write-once follows local publication locks and provider conditional
   writes. Configure appropriate provider controls for separate credentials and
   administrators. Local clocks should be synchronized for event ordering.
@@ -67,7 +68,7 @@ redistribution. Scoped discovery returned HTTP 200 with both ZIP targets.
 All 27 child metadata timestamps in the December 2026 sample fell between
 `2026-12-15T15:37:48+08:00` and `2026-12-15T15:39:36+08:00`. The publisher
 says the collection updates monthly. Its recurring release day and hour need
-verification. Daily checks compare child versions and locators. An unchanged
+verification. Due probes compare child versions and locators. An unchanged
 collection uses just one metadata request. The adapter makes at most four
 poll requests per changed child. For all 27 children that is one collection
 request and 135 download-API requests, with 134 intervals of 14 seconds
@@ -94,7 +95,7 @@ Those directories have no verified key contract.
 
 ## Speculative feeds
 
-- NESO is checked at 04:43 UTC daily. CKAN `datapackage_show` identifies the
+- NESO checks use a 12–48 hour interval. CKAN `datapackage_show` identifies the
   current CSV in the resource's `path` field. `resource_show` provides the
   `url` fallback. The feed starts from `api.neso.energy` and follows only
   the observed export CDN allowlist. The current CSV labels the unique
@@ -106,8 +107,8 @@ Those directories have no verified key contract.
   `robots.txt` locally, so ingestion is paused and the audit still reports
   reachability. Business addresses and telephone numbers may identify sole
   proprietors. [FSIS announcement](https://content.govdelivery.com/accounts/USFSIS/bulletins/421ed67)
-- San Francisco checks `rowsUpdatedAt` every six hours. Denver checks it
-  daily. Each archives the full CSV when the publisher's row timestamp or
+- San Francisco checks `rowsUpdatedAt` at 6–24 hour intervals. Denver uses
+  12–48 hours. Each archives the full CSV when the publisher's row timestamp or
   export URL changes. The DataSF July 6, 2026 Prop M change dropped NAICS
   descriptions and retained the self-reported code. Colorado's Denver
   dataset is Public Domain and a BFN can cover multiple license locations.
@@ -117,7 +118,7 @@ Those directories have no verified key contract.
   gas-day parameters. The adapter caps pagination, checks that returned gas
   days fall inside the requested window, and excludes IIP outage notices.
   Attribution is “Source: GIE (Gas Infrastructure Europe) AGSI/ALSI.”
-  The 04:43 UTC plan includes GIE once `GIE_API_KEY` exists. The planner
+  The poller includes due GIE probes once `GIE_API_KEY` exists. The planner
   receives a presence flag. Only the GIE worker receives the key.
   [GIE API manual](https://www.gie.eu/transparency-platform/GIE_API_documentation_v007.pdf) · [GIE IIP scope](https://elsa.gie.eu/)
 - California ABC and NLR AFDC remain on the hold list. The California ABC

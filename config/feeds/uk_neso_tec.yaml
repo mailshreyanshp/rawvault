@@ -2,14 +2,17 @@ feed_id: uk_neso_tec
 pattern: direct_file
 group: lightweight
 tags: [speculative, latent_value]
-cadence: [monthly]
+min_probe_interval_hours: 12
+max_probe_interval_hours: 48
+probe_backoff_factor: 1.5
+backstop_full_fetch_hours: null
 discovery_url: https://api.neso.energy/api/3/action/datapackage_show?id=transmission-entry-capacity-tec-register
 allowed_hosts:
   - api.neso.energy
   - 83025b28472d6aa2bf5ae59f3724aa78.eu.r2.cloudflarestorage.com
 api_authorized: NESO publishes its CKAN metadata API and bulk CSV for reuse.
 rate_per_second: 1.0
-freshness_hours: 240
+change_warn_hours: 240
 min_bytes: 64
 max_bytes: 33554432
 license: NESO Open Data Licence v1.0

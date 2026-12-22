@@ -11,6 +11,7 @@ import filelock
 
 import rawvault.contracts as contracts
 import rawvault.ledger as ledger
+import rawvault.polling as polling
 import rawvault.storage.base as base
 import rawvault.storage.local as local
 
@@ -38,13 +39,23 @@ _TABLES: tuple[tuple[str, str], ...] = (
         "last_sha256 TEXT, last_size INTEGER, median_bytes INTEGER,"
         "byte_history TEXT NOT NULL, validator_scope TEXT, last_url TEXT,"
         "last_checked_at TEXT, last_changed_at TEXT, last_full_fetch_at TEXT,"
+        "last_success_at TEXT,"
         "PRIMARY KEY (feed_id, resource_id)",
     ),
     (
         "frontier",
         "feed_id TEXT NOT NULL, resource_id TEXT NOT NULL, url TEXT NOT NULL,"
         "retry_after TEXT, consecutive_failures INTEGER NOT NULL, cursor TEXT,"
+        "consecutive_unchanged_polls INTEGER NOT NULL,"
+        "current_probe_interval_hours INTEGER, next_probe_due_at TEXT,"
         "PRIMARY KEY (feed_id, resource_id)",
+    ),
+    (
+        "feed_probe_state",
+        "feed_id TEXT PRIMARY KEY, last_checked_at TEXT, last_success_at TEXT,"
+        "last_changed_at TEXT, consecutive_unchanged_polls INTEGER NOT NULL,"
+        "consecutive_failures INTEGER NOT NULL, current_probe_interval_hours"
+        " INTEGER, next_probe_due_at TEXT, outcome TEXT",
     ),
 )
 
@@ -106,6 +117,7 @@ def _advance(
             ),
             last_url=item.url if full_fetch else old.last_url,
             last_checked_at=observed_at,
+            last_success_at=observed_at,
             last_changed_at=(
                 observed_at
                 if archiving and item.sha256 != old.last_sha256
@@ -118,6 +130,11 @@ def _advance(
     if item.status != "deferred" or previous is None:
         current = dataclasses.replace(
             current,
+            last_checked_at=(
+                current.last_checked_at
+                if item.status == "deferred"
+                else observed_at
+            ),
             retry_after=item.retry_after,
             consecutive_failures=item.consecutive_failures,
         )
@@ -184,13 +201,15 @@ def _store_observation(
 def _store_state(
     connection: sqlite3.Connection,
     projections: dict[tuple[str, str], _Projection],
+    probes: dict[str, ledger.ProbeState],
 ) -> dict[str, dict[str, object]]:
     states: dict[str, dict[str, object]] = {}
     for (feed, resource), projection in sorted(projections.items()):
         state = projection.snapshot
+        probe = probes[feed]
         connection.execute(
             "INSERT INTO feed_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-            " ?, ?, ?, ?)",
+            " ?, ?, ?, ?, ?)",
             (
                 feed,
                 resource,
@@ -206,10 +225,11 @@ def _store_state(
                 state.last_checked_at,
                 state.last_changed_at,
                 state.last_full_fetch_at,
+                state.last_success_at,
             ),
         )
         connection.execute(
-            "INSERT INTO frontier VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO frontier VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 feed,
                 resource,
@@ -217,6 +237,9 @@ def _store_state(
                 state.retry_after,
                 state.consecutive_failures,
                 projection.cursor,
+                probe.consecutive_unchanged_polls,
+                probe.current_probe_interval_hours,
+                probe.next_probe_due_at,
             ),
         )
         states.setdefault(feed, {})[resource] = {
@@ -228,11 +251,34 @@ def _store_state(
     return states
 
 
+def _store_probes(
+    connection: sqlite3.Connection, probes: dict[str, ledger.ProbeState]
+) -> None:
+    connection.executemany(
+        "INSERT INTO feed_probe_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            (
+                feed_id,
+                state.last_checked_at,
+                state.last_success_at,
+                state.last_changed_at,
+                state.consecutive_unchanged_polls,
+                state.consecutive_failures,
+                state.current_probe_interval_hours,
+                state.next_probe_due_at,
+                state.outcome,
+            )
+            for feed_id, state in sorted(probes.items())
+        ),
+    )
+
+
 def _publish_projections(
     root: pathlib.Path,
     manifests: dict[str, list[bytes]],
     provenance: dict[tuple[str, str], dict[str, object]],
     states: dict[str, dict[str, object]],
+    probes: dict[str, ledger.ProbeState],
 ) -> None:
     manifest_dir = root / "manifests"
     for feed, records in sorted(manifests.items()):
@@ -241,6 +287,15 @@ def _publish_projections(
         if stale.stem not in manifests:
             stale.unlink()
     local.write_atomic(root / "state" / "feed_state.json", _json(states))
+    local.write_atomic(
+        root / "state" / "probe_state.json",
+        _json(
+            {
+                feed: state.model_dump(mode="json")
+                for feed, state in probes.items()
+            }
+        ),
+    )
     index = {"resources": [provenance[key] for key in sorted(provenance)]}
     local.write_atomic(root / "index" / "catalog_index.json", _json(index))
 
@@ -261,6 +316,7 @@ def _rebuild(root: pathlib.Path) -> dict[str, int]:
     ]
     events.sort(key=lambda pair: ledger.sort_key(pair[0]))
     projections: dict[tuple[str, str], _Projection] = {}
+    probes: dict[str, ledger.ProbeState] = {}
     provenance: dict[tuple[str, str], dict[str, object]] = {}
     manifests: dict[str, list[bytes]] = {}
     sizes: dict[str, int] = {}
@@ -274,10 +330,13 @@ def _rebuild(root: pathlib.Path) -> dict[str, int]:
                 conn.execute(f"DROP TABLE IF EXISTS {table}")
                 conn.execute(f"CREATE TABLE {table} ({schema})")
             conn.execute(
-                "INSERT INTO schema_migrations VALUES (1), (2), (3), (4)"
+                "INSERT INTO schema_migrations VALUES (1), (2), (3), (4), (5)"
             )
             for event, path in events:
                 _store_run(conn, event, base.hash_file(path)[0])
+                probes[event.feed_id] = polling.replay(
+                    probes.get(event.feed_id) or ledger.ProbeState(), event
+                )
                 for ordinal, item in enumerate(event.observations):
                     _store_observation(conn, event, ordinal, item, sizes)
                     key = event.feed_id, item.resource_id
@@ -286,14 +345,16 @@ def _rebuild(root: pathlib.Path) -> dict[str, int]:
                     )
                     _record_provenance(event, item, key, provenance, manifests)
                     count += 1
-            states = _store_state(conn, projections)
-        _publish_projections(root, manifests, provenance, states)
+            states = _store_state(conn, projections, probes)
+            _store_probes(conn, probes)
+        _publish_projections(root, manifests, provenance, states, probes)
     return {
         "blobs": len(sizes),
         "runs": len(events),
         "observations": count,
         "feed_state": len(projections),
         "frontier": len(projections),
+        "probe_state": len(probes),
     }
 
 
@@ -341,6 +402,7 @@ def read_state(
                 "last_checked_at",
                 "last_changed_at",
                 "last_full_fetch_at",
+                "last_success_at",
             )
         )
         query = (
@@ -366,8 +428,27 @@ def read_state(
                 last_checked_at=row[11],
                 last_changed_at=row[12],
                 last_full_fetch_at=row[13],
+                last_success_at=row[14],
             )
     return states
+
+
+def read_probe_states(root: pathlib.Path) -> dict[str, ledger.ProbeState]:
+    """Read replayed feed deadlines, including discovery-only failures."""
+    if not (root / "catalog.db").is_file():
+        return {}
+    with contextlib.closing(sqlite3.connect(root / "catalog.db")) as conn:
+        if not conn.execute("PRAGMA table_info(feed_probe_state)").fetchone():
+            return {}
+        conn.row_factory = sqlite3.Row
+        states = {}
+        for row in conn.execute(
+            "SELECT * FROM feed_probe_state ORDER BY feed_id"
+        ):
+            payload = dict(row)
+            feed_id = payload.pop("feed_id")
+            states[feed_id] = ledger.ProbeState.model_validate(payload)
+        return states
 
 
 def freshness(root: pathlib.Path) -> list[dict[str, str | None]]:
@@ -378,6 +459,7 @@ def freshness(root: pathlib.Path) -> list[dict[str, str | None]]:
         "last_checked_at",
         "last_changed_at",
         "last_full_fetch_at",
+        "last_success_at",
     )
     with contextlib.closing(sqlite3.connect(root / "catalog.db")) as conn:
         rows = conn.execute(
